@@ -7,7 +7,7 @@ The official **Go SDK** for the [Tripo3D v3 API](https://developers.tripo3d.ai/e
 - Zero third-party dependencies — built entirely on `net/http` and the standard library.
 - `context.Context` on every method for cancellation and deadlines.
 - Automatic retries on transient network / 5xx errors, honoring `Retry-After`.
-- Typed error values (`*APIError`, `*TaskError`, `*TimeoutError`, `*RequestError`) usable with `errors.As`.
+- Typed error values (`*APIError`, `*ChatError`, `*TaskError`, `*TimeoutError`, `*RequestError`) usable with `errors.As`.
 - `WaitForTask` poller with a progress callback.
 - Sibling SDK to [`tripo3d-sdk-js`](../tripo3d-sdk-js) and [`tripo3d-sdk-rust`](../tripo3d-sdk-rust) — same API surface, idiomatic per language.
 
@@ -150,6 +150,14 @@ Every generation method returns a `task_id` (`string`). Use `WaitForTask` to awa
 | `RigCheck(ctx, params)` | `POST /animations/rig-check` | Detect whether a model is riggable |
 | `RigModel(ctx, params)` | `POST /animations/rig` | Attach a skeleton (sends `RigModelV30` when `Model` is unset) |
 | `RetargetAnimation(ctx, params)` | `POST /animations/retarget` | Apply preset animations |
+
+### Chat
+
+| Method | Endpoint | Description |
+| --- | --- | --- |
+| `CreateChatCompletion(ctx, params)` | `POST /openai/chat/completions` | Chat with a language model; see [Chat with language models](#chat-with-language-models) |
+| `StreamChatCompletion(ctx, params, onChunk)` | `POST /openai/chat/completions` | Same, streamed; returns the assembled reply |
+| `ListChatModels(ctx)` | `GET /openai/models` | List the language models available |
 
 ### Utility
 
@@ -344,10 +352,13 @@ import "errors"
 taskID, err := client.TextToModel(ctx, params)
 if err != nil {
 	var apiErr *tripo3d.APIError
+	var chatErr *tripo3d.ChatError // only from the chat methods
 	var reqErr *tripo3d.RequestError
 	switch {
 	case errors.As(err, &apiErr):
 		log.Printf("API error %d: %s — %s (request_id=%s)", apiErr.Code, apiErr.Message, apiErr.Suggestion, apiErr.RequestID)
+	case errors.As(err, &chatErr):
+		log.Printf("chat error %s: %s", chatErr.Code, chatErr.Message)
 	case errors.As(err, &reqErr):
 		log.Printf("transport failure: HTTP %d — %s", reqErr.StatusCode, reqErr.Body)
 	default:
@@ -427,6 +438,74 @@ http.HandleFunc("/tripo", func(w http.ResponseWriter, r *http.Request) {
 `VerifyWebhook` also rejects deliveries whose timestamp is more than 5 minutes from now, to stop replays. Failed deliveries are retried, so use `Tripo-Webhook-Delivery` (`WebhookDeliveryHeader`) to drop duplicates.
 
 ---
+
+## Chat with language models
+
+`CreateChatCompletion` and `StreamChatCompletion` talk to language models from OpenAI, Anthropic, Google and others through Tripo's OpenAI-compatible endpoint, paid with the same credits. `ListChatModels` lists the models available.
+
+```go
+params := tripo3d.ChatCompletionParams{
+	Model: "gpt-4.1-mini", // any ID from ListChatModels
+	Messages: []tripo3d.ChatMessage{
+		{Role: tripo3d.ChatRoleSystem, Content: "You write prompts for a 3D generator."},
+		{Role: tripo3d.ChatRoleUser, Content: "A prompt for a treasure chest, please."},
+	},
+	MaxCompletionTokens: tripo3d.Int64(512),
+}
+reply, err := client.StreamChatCompletion(ctx, params, func(chunk *tripo3d.ChatChunk) {
+	fmt.Print(chunk.Text())
+})
+if err != nil {
+	log.Fatal(err)
+}
+log.Printf("%d tokens, task %s", reply.Usage.TotalTokens, reply.TaskID)
+
+// To continue, append the reply and the next question.
+params.Messages = append(params.Messages, reply.Choices[0].Message,
+	tripo3d.ChatMessage{Role: tripo3d.ChatRoleUser, Content: "Make it low-poly."})
+```
+
+Messages can carry images, and the model can call your functions:
+
+```go
+params := tripo3d.ChatCompletionParams{
+	Model: "gpt-4.1-mini",
+	Messages: []tripo3d.ChatMessage{{Role: tripo3d.ChatRoleUser, Parts: []tripo3d.ChatContentPart{
+		tripo3d.ChatText("Generate a chair like this one."),
+		tripo3d.ChatImage("https://example.com/chair.png"),
+	}}},
+	Tools: []tripo3d.ChatTool{{
+		Name:        "generate_model",
+		Description: "Generate a 3D model from a text prompt",
+		Parameters: map[string]interface{}{
+			"type":       "object",
+			"properties": map[string]interface{}{"prompt": map[string]interface{}{"type": "string"}},
+			"required":   []string{"prompt"},
+		},
+	}},
+}
+reply, err := client.CreateChatCompletion(ctx, params)
+if err != nil {
+	log.Fatal(err)
+}
+message := reply.Choices[0].Message
+params.Messages = append(params.Messages, message)
+for _, call := range message.ToolCalls {
+	result := runTool(call.Function.Name, call.Function.Arguments) // arguments is JSON text and may be invalid
+	params.Messages = append(params.Messages, tripo3d.ChatMessage{
+		Role: tripo3d.ChatRoleTool, ToolCallID: call.ID, Content: result,
+	})
+}
+reply, err = client.CreateChatCompletion(ctx, params)
+```
+
+- **Billing** is by tokens, reasoning tokens included. The credits for `MaxCompletionTokens` (4096 if unset) are reserved up front and the unused part is released, so a low balance can reject a request that would have cost little; a smaller limit reserves less. Set too low, a reasoning model may use it up before writing any text.
+- **Time limits**: the server ends `CreateChatCompletion` after 60 seconds and `StreamChatCompletion` after 300, so stream long replies. Stopping a stream early doesn't cancel the charge for what was generated.
+- **Images and files** go in user messages only. `ChatImage` takes a public URL or a `data:` URI, `ChatFile` a `data:` URI; `file_token`s don't work here. A request can be up to 4 MiB.
+- **Labels** (`Metadata`, `ExternalTaskID`) are not supported. Use the reply's `TaskID` to find the call in your usage records.
+- **Errors** are `*ChatError`, whose `code` is a string.
+
+You can also point any OpenAI client at `<base URL>/openai` with your Tripo API key.
 
 ## OpenAI-compatible image API
 
@@ -531,7 +610,8 @@ postprocess.go  # models/texture, models/convert, mesh/* params & methods
 segmentmask.go  # mask session params, methods & event-stream parsing
 animation.go    # rig-check, rig, retarget params & methods
 http.go         # net/http wrapper with retry + envelope parsing
-errors.go       # APIError, RequestError, TaskError, TimeoutError
+chat.go         # chat completion types, methods & stream parsing
+errors.go       # APIError, ChatError, RequestError, TaskError, TimeoutError
 constants.go    # TaskStatus, Animation, RigType, RigSpec, ModelVersion, …
 types.go        # Task, TaskOutput, Balance, FileDescriptor, …
 helpers.go      # Bool/String/Int64/Float64 pointer helpers

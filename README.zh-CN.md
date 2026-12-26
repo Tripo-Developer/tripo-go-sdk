@@ -7,7 +7,7 @@ Tripo 官方 **Go SDK**，用于访问 [Tripo3D v3 API](https://developers.tripo
 - **零第三方依赖** —— 完全基于 `net/http` 与标准库构建。
 - 所有方法都接受 `context.Context`，天然支持取消与超时。
 - 对瞬态网络错误 / 5xx 自动重试，支持 `Retry-After`。
-- 强类型的错误值（`*APIError`、`*TaskError`、`*TimeoutError`、`*RequestError`），可配合 `errors.As` 使用。
+- 强类型的错误值（`*APIError`、`*ChatError`、`*TaskError`、`*TimeoutError`、`*RequestError`），可配合 `errors.As` 使用。
 - `WaitForTask` 轮询器，支持进度回调。
 - 与 [`tripo3d-sdk-js`](../tripo3d-sdk-js)、[`tripo3d-sdk-rust`](../tripo3d-sdk-rust) 是同源姊妹 SDK —— API 能力一致，各自遵循语言惯例。
 
@@ -147,6 +147,14 @@ tripo3d.NewClient(tripo3d.ClientOptions{
 | `RigCheck(ctx, params)` | `POST /animations/rig-check` | 检查模型是否可绑骨、推荐骨骼类型 |
 | `RigModel(ctx, params)` | `POST /animations/rig` | 自动绑骨（未设置 `Model` 时发送 `RigModelV30`） |
 | `RetargetAnimation(ctx, params)` | `POST /animations/retarget` | 应用预设动画 |
+
+### 对话
+
+| 方法 | 端点 | 说明 |
+| --- | --- | --- |
+| `CreateChatCompletion(ctx, params)` | `POST /openai/chat/completions` | 与大语言模型对话；见[与大语言模型对话](#与大语言模型对话) |
+| `StreamChatCompletion(ctx, params, onChunk)` | `POST /openai/chat/completions` | 同上，流式输出，最后返回拼好的完整回复 |
+| `ListChatModels(ctx)` | `GET /openai/models` | 列出可用的大语言模型 |
 
 ### 工具
 
@@ -347,10 +355,13 @@ import "errors"
 taskID, err := client.TextToModel(ctx, params)
 if err != nil {
 	var apiErr *tripo3d.APIError
+	var chatErr *tripo3d.ChatError // 只有对话方法会返回
 	var reqErr *tripo3d.RequestError
 	switch {
 	case errors.As(err, &apiErr):
 		log.Printf("API 错误 %d：%s — %s（request_id=%s）", apiErr.Code, apiErr.Message, apiErr.Suggestion, apiErr.RequestID)
+	case errors.As(err, &chatErr):
+		log.Printf("对话错误 %s：%s", chatErr.Code, chatErr.Message)
 	case errors.As(err, &reqErr):
 		log.Printf("传输错误：HTTP %d — %s", reqErr.StatusCode, reqErr.Body)
 	default:
@@ -433,6 +444,74 @@ http.HandleFunc("/tripo", func(w http.ResponseWriter, r *http.Request) {
 `VerifyWebhook` 还会拒绝时间戳与当前时间相差超过 5 分钟的推送，以防重放。推送失败会重试，所以请用 `Tripo-Webhook-Delivery`（`WebhookDeliveryHeader`）去重。
 
 ---
+
+## 与大语言模型对话
+
+`CreateChatCompletion` 和 `StreamChatCompletion` 通过 Tripo 的 OpenAI 兼容接口调用 OpenAI、Anthropic、Google 等厂商的大语言模型，用同一份积分付费。可用模型用 `ListChatModels` 查询。
+
+```go
+params := tripo3d.ChatCompletionParams{
+	Model: "gpt-4.1-mini", // any ID from ListChatModels
+	Messages: []tripo3d.ChatMessage{
+		{Role: tripo3d.ChatRoleSystem, Content: "你为 3D 生成器写提示词。"},
+		{Role: tripo3d.ChatRoleUser, Content: "写一条宝箱的提示词。"},
+	},
+	MaxCompletionTokens: tripo3d.Int64(512),
+}
+reply, err := client.StreamChatCompletion(ctx, params, func(chunk *tripo3d.ChatChunk) {
+	fmt.Print(chunk.Text())
+})
+if err != nil {
+	log.Fatal(err)
+}
+log.Printf("%d tokens, task %s", reply.Usage.TotalTokens, reply.TaskID)
+
+// 继续对话时，把回复和下一个问题追加进去。
+params.Messages = append(params.Messages, reply.Choices[0].Message,
+	tripo3d.ChatMessage{Role: tripo3d.ChatRoleUser, Content: "改成低多边形风格。"})
+```
+
+消息里可以带图片，模型也可以调用你的函数：
+
+```go
+params := tripo3d.ChatCompletionParams{
+	Model: "gpt-4.1-mini",
+	Messages: []tripo3d.ChatMessage{{Role: tripo3d.ChatRoleUser, Parts: []tripo3d.ChatContentPart{
+		tripo3d.ChatText("照这张图生成一把椅子。"),
+		tripo3d.ChatImage("https://example.com/chair.png"),
+	}}},
+	Tools: []tripo3d.ChatTool{{
+		Name:        "generate_model",
+		Description: "Generate a 3D model from a text prompt",
+		Parameters: map[string]interface{}{
+			"type":       "object",
+			"properties": map[string]interface{}{"prompt": map[string]interface{}{"type": "string"}},
+			"required":   []string{"prompt"},
+		},
+	}},
+}
+reply, err := client.CreateChatCompletion(ctx, params)
+if err != nil {
+	log.Fatal(err)
+}
+message := reply.Choices[0].Message
+params.Messages = append(params.Messages, message)
+for _, call := range message.ToolCalls {
+	result := runTool(call.Function.Name, call.Function.Arguments) // arguments 是 JSON 文本，可能不合法
+	params.Messages = append(params.Messages, tripo3d.ChatMessage{
+		Role: tripo3d.ChatRoleTool, ToolCallID: call.ID, Content: result,
+	})
+}
+reply, err = client.CreateChatCompletion(ctx, params)
+```
+
+- **计费**：按 token 计费，推理 token 也算。请求开始时会按 `MaxCompletionTokens`（未设置时为 4096）预扣积分，用不完的部分会退回。所以余额较低时，实际花费很少的请求也可能被拒绝，调小这个值可以减少预扣。但设得太小，推理模型可能还没输出文字就用完了额度。
+- **时限**：`CreateChatCompletion` 最长 60 秒，`StreamChatCompletion` 最长 300 秒，长回复请用流式。提前中断流式请求，已生成的部分仍会计费。
+- **图片和文件**：只能放在 user 消息里。`ChatImage` 接受公网 URL 或 `data:` URI，`ChatFile` 只接受 `data:` URI，都不支持 `file_token`。请求体最大 4 MiB。
+- **标签**：不支持 `Metadata` 和 `ExternalTaskID`。可以用返回的 `TaskID` 在用量记录里找到这次调用。
+- **错误**：类型是 `*ChatError`，其中的 `code` 是字符串。
+
+也可以把任意 OpenAI 客户端指向 `<base URL>/openai`，用你的 Tripo API Key 调用。
 
 ## OpenAI 兼容的图像接口
 
@@ -539,7 +618,8 @@ postprocess.go  # models/texture、models/convert、mesh/* 参数与方法
 segmentmask.go  # 分割会话的参数、方法与事件流解析
 animation.go    # rig-check、rig、retarget 参数与方法
 http.go         # net/http 封装（重试 + envelope 解析）
-errors.go       # APIError、RequestError、TaskError、TimeoutError
+chat.go         # 对话的类型、方法与流式解析
+errors.go       # APIError、ChatError、RequestError、TaskError、TimeoutError
 constants.go    # TaskStatus、Animation、RigType、RigSpec、ModelVersion……
 types.go        # Task、TaskOutput、Balance、FileDescriptor……
 helpers.go      # Bool/String/Int64/Float64 指针辅助函数

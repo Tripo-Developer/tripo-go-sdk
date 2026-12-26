@@ -36,6 +36,38 @@ func (e *APIError) Error() string {
 	return s
 }
 
+// ChatError is an error reported by the chat endpoints, which use the OpenAI
+// error format instead of the one behind APIError.
+type ChatError struct {
+	// Code is a string such as "model_not_found"; see the ChatError
+	// constants. Some errors carry only a Type.
+	Code    string
+	Type    string
+	Message string
+	// Param names the rejected request field, if any.
+	Param string
+	// StatusCode is 200 when the model failed after streaming had started.
+	StatusCode int
+	// RequestID identifies the failed request; quote it when contacting
+	// Tripo3D support.
+	RequestID string
+}
+
+func (e *ChatError) Error() string {
+	code := e.Code
+	if code == "" {
+		code = e.Type
+	}
+	s := fmt.Sprintf("tripo3d: chat error (%s): %s", code, e.Message)
+	if e.Param != "" {
+		s += " (param=" + e.Param + ")"
+	}
+	if e.RequestID != "" {
+		s += " (request_id=" + e.RequestID + ")"
+	}
+	return s
+}
+
 // RequestError is a transport-level failure: a network error, a non-2xx
 // status without a parseable error envelope, or a malformed response body.
 type RequestError struct {

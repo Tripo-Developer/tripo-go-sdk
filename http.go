@@ -63,6 +63,11 @@ type requestOptions struct {
 	// onStream consumes a text/event-stream response. The request has been
 	// processed by then, so its error is returned without a retry.
 	onStream func(io.Reader) error
+	// onHeader receives the headers of every response.
+	onHeader func(http.Header)
+	// openAI expects errors in the OpenAI format and returns them as
+	// *ChatError.
+	openAI bool
 }
 
 // execute performs a JSON request with retry-on-transient-failure semantics
@@ -119,6 +124,9 @@ func (c *Client) execute(ctx context.Context, method, path string, body interfac
 			)
 		}
 
+		if opts.onHeader != nil {
+			opts.onHeader(resp.Header)
+		}
 		if opts.onStream != nil && strings.HasPrefix(resp.Header.Get("Content-Type"), "text/event-stream") {
 			err := opts.onStream(resp.Body)
 			resp.Body.Close()
@@ -144,6 +152,16 @@ func (c *Client) execute(ctx context.Context, method, path string, body interfac
 		}
 
 		safety := classifyStatus(resp.StatusCode)
+		if opts.openAI && resp.StatusCode >= 400 {
+			if chatErr := parseChatError(data, resp.StatusCode, resp.Header.Get("X-Request-Id")); chatErr != nil {
+				// Waiting does not refill an empty balance.
+				if canRetry(safety, idempotent) && attempt < totalAttempts && chatErr.Code != ChatErrorInsufficientQuota {
+					time.Sleep(backoff(attempt, resp.Header.Get("Retry-After")))
+					continue
+				}
+				return nil, resp.StatusCode, chatErr
+			}
+		}
 		if canRetry(safety, idempotent) && attempt < totalAttempts {
 			time.Sleep(backoff(attempt, resp.Header.Get("Retry-After")))
 			continue
