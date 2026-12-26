@@ -85,7 +85,7 @@ func main() {
 }
 ```
 
-> ⚠️ 模型 URL 会在任务成功约 **5 分钟后过期**，请及时下载。可用 `client.DownloadModel(ctx, task)`。
+> ⚠️ 下载链接有效期很短，过期后重新查询任务即可刷新；文件本身会在创建约 **7 天后被删除**（以 `files_expire_at` 为准），请及时下载备份。可用 `client.DownloadModel(ctx, task)`。
 
 ---
 
@@ -398,11 +398,10 @@ tripo3d.OutputFormatFBX                // "FBX"
 
 | 常量 | 取值 | 说明 |
 | --- | --- | --- |
-| `ModelVersionH31` | `v3.1-20260211` | 最新，质量最佳。`TextToModel`、`ImageToModel`、`MultiviewToModel` 在未设置 `Model` 时自动发送它 |
+| `ModelVersionH31` | `v3.1-20260211` | 高精度版本，也支持四边面与智能低模。`TextToModel`、`ImageToModel`、`MultiviewToModel` 在未设置 `Model` 时自动发送它 |
 | `ModelVersionH30` | `v3.0-20250812` | 稳定版，支持高级特性 |
-| `ModelVersionH25` | `v2.5-20250123` | 旧版本，不支持 `GeometryQuality` |
 | `ModelVersionP1` | `P1-20260311` | 低面数，干净拓扑 |
-| `ModelVersionP2` | `P2-20260801` | 新一代 P 系列，支持四边面输出。preview 版 |
+| `ModelVersionP2` | `P2-20260801` | 新一代 P 系列，原生四边面输出 |
 
 P 系列中只有 `ModelVersionP2` 支持 `Quad`，传给 `ModelVersionP1` 会返回 `400`。P1 同样不支持 `SmartLowPoly`、`GenerateParts` 和 `GeometryQuality`。
 
@@ -412,10 +411,10 @@ P 系列中只有 `ModelVersionP2` 支持 `Quad`，传给 `ModelVersionP1` 会�
 
 | 常量组 | 用于 | 说明 |
 | --- | --- | --- |
-| `TextureVersionV35` / `V30` / `V25` | 生成接口的 `TextureVersion`、`TextureModel` 的 `Model` | `TextureQualityFast` 和 `Delight` 只能配合 `TextureVersionV35` |
+| `TextureVersionV35` / `V30` | 生成接口的 `TextureVersion`、`TextureModel` 的 `Model` | 服务端默认 V3.5；传 V3.0 也按 V3.5 执行 |
 | `RigModelV10` / `V25` / `V30` | `RigModel` | 未设置 `Model` 时 `RigModel` 会发送 `RigModelV30`。只有 V3.0 支持 `RigTypeOthers` 以及 `actorcore` / `unity` / `unreal` / `vrm` 骨骼规范 |
 | `DecimateModelV10` / `V20` / `V30` | `DecimateMesh` | 服务端默认 V2.0；`SmartUV` 只能配合 V3.0 |
-| `SegmentModelV1` / `V2` | `SegmentMesh` | 分割粒度、按连通域拆分和 `RefImage` 只在 V2（Beta）生效 |
+| `SegmentModelV2` | `SegmentMesh` | 服务端默认版本 |
 | `CompletionAI` / `CompletionQuickCap` | `CompleteMesh.CompletionMode` | AI 补全（默认）或快速封口 |
 | `FBXPresetBlender` / `3dsMax` / `Mixamo` / `BakeScale` | `ConvertModel.FBXPreset` | FBX 兼容性预设 |
 
@@ -447,7 +446,7 @@ client.TextureModel(ctx, tripo3d.TextureModelParams{
 
 部分参数是分模型的：`Quality` 仅 `chat_image_2` 和两个 2.5 模型支持（其它模型传入会直接报错），`Background` 仅两个 2.5 模型支持，`AspectRatio` 仅 banana 系列支持 —— seedream 和 chat_image 请改用 `Size` 控制出图尺寸。
 
-`chat_image_1` 与 `chat_image_1.5` 已被有意移除：它们将分别于 2026-10-23 和 2026-12-01 下线。迁移期间如果仍需使用，可通过 `Extra` 透传。
+`chat_image_1` 与 `chat_image_1.5` 未收录：它们已分别于 2026-10-23 和 2026-12-01 下线。
 
 ---
 

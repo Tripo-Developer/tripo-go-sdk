@@ -138,20 +138,26 @@ const (
 const (
 	ModelVersionH31 = "v3.1-20260211"
 	ModelVersionH30 = "v3.0-20250812"
+	// Deprecated: retired by Tripo3D on 2026-12-01; requests fail with code
+	// 2015.
 	ModelVersionH25 = "v2.5-20250123"
 	ModelVersionP1  = "P1-20260311"
-	// ModelVersionP2 is the next-generation P series. It is the only model
-	// that accepts Quad, and unlike P1 it supports face limits up to
-	// 50,000 triangles (25,000 with Quad). Preview.
+	// ModelVersionP2 is the next-generation P series. It is the only
+	// P-series model that accepts Quad, and unlike P1 it supports face
+	// limits up to 50,000 triangles (25,000 with Quad).
 	ModelVersionP2 = "P2-20260801"
 )
 
 // TextureVersion lists the texture models selectable via `texture_version`
 // on the 3D generation endpoints and via `model` on POST /v3/models/texture.
-// TextureQualityFast and the Delight fields require TextureVersionV35.
+// The server defaults to TextureVersionV35.
 const (
 	TextureVersionV35 = "v3.5-20260815"
+	// TextureVersionV30 is still accepted, but the server runs it as
+	// TextureVersionV35.
 	TextureVersionV30 = "v3.0-20250812"
+	// Deprecated: retired by Tripo3D on 2026-12-01; requests fail with code
+	// 2015.
 	TextureVersionV25 = "v2.5-20250123"
 )
 
@@ -165,9 +171,10 @@ const (
 )
 
 // SegmentModel lists the `model` values accepted by POST /v3/mesh/segment.
-// The server defaults to SegmentModelV1; the SegmentationGranularity,
-// SplitByConnectivity and RefImage fields require SegmentModelV2 (beta).
+// The server defaults to SegmentModelV2.
 const (
+	// Deprecated: retired by Tripo3D on 2026-12-01; requests fail with code
+	// 2015.
 	SegmentModelV1 = "v1.0-20250506"
 	SegmentModelV2 = "v2.0-20260430"
 )
@@ -316,17 +323,15 @@ const (
 // TextureQuality is the `texture_quality` level for 3D generation and
 // re-texturing.
 const (
-	// TextureQualityFast requires TextureVersionV35; other texture models
-	// reject it with code 1004 rather than falling back.
+	// TextureQualityFast runs on TextureVersionV35.
 	TextureQualityFast     = "fast"
 	TextureQualityStandard = "standard"
 	TextureQualityDetailed = "detailed"
 	TextureQualityExtreme  = "extreme"
 )
 
-// GeometryQuality is the `geometry_quality` level for 3D generation. Only
-// effective for model versions >= ModelVersionH30; do not send it with
-// ModelVersionH25.
+// GeometryQuality is the `geometry_quality` level for 3D generation. Only the
+// H series accepts it.
 const (
 	GeometryQualityStandard = "standard"
 	GeometryQualityDetailed = "detailed"

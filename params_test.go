@@ -3,6 +3,7 @@ package tripo3d
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"reflect"
 	"strings"
@@ -315,5 +316,25 @@ func TestNewPostProcessParamsAreSerialized(t *testing.T) {
 		if want := jsonValue(t, tc.want); !reflect.DeepEqual(got, want) {
 			t.Errorf("%s: unexpected body: %v", tc.name, got)
 		}
+	}
+}
+
+func TestDownloadModelReportsExpiredFiles(t *testing.T) {
+	client, err := NewClient(ClientOptions{APIKey: "k"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var task Task
+	if err := json.Unmarshal([]byte(`{"task_id":"t1","type":"text_to_model","status":"success"}`), &task); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := client.DownloadModel(context.Background(), &task); got != nil || err != nil {
+		t.Fatalf("want (nil, nil), got (%v, %v)", got, err)
+	}
+	if err := json.Unmarshal([]byte(`{"task_id":"t1","type":"text_to_model","status":"success","files_expired":true}`), &task); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client.DownloadModel(context.Background(), &task); !errors.Is(err, ErrFilesExpired) {
+		t.Fatalf("want ErrFilesExpired, got %v", err)
 	}
 }

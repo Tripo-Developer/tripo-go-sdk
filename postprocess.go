@@ -54,7 +54,7 @@ type TextureModelParams struct {
 	Input string `json:"input"`
 
 	// Model selects the texture model; see the TextureVersion constants.
-	// The server defaults to TextureVersionV30.
+	// The server defaults to TextureVersionV35.
 	Model *string `json:"model,omitempty"`
 
 	// TexturePrompt guides the new texture. It may be omitted for models
@@ -72,7 +72,8 @@ type TextureModelParams struct {
 	PartNames        []string `json:"part_names,omitempty"`
 
 	// Delight removes baked-in lighting from the texture. The server
-	// defaults to true; it only takes effect with TextureVersionV35.
+	// defaults to true when TextureVersionV35 is requested explicitly, and
+	// to false otherwise.
 	Delight *bool `json:"delight,omitempty"`
 
 	// Deprecated: use TexturePrompt.Text. The API ignores a top-level
@@ -174,8 +175,7 @@ func (c *Client) ConvertModel(ctx context.Context, params ConvertModelParams) (s
 
 // SegmentMeshParams are the parameters for POST /v3/mesh/segment.
 //
-// SegmentationGranularity, SplitByConnectivity and RefImage only take
-// effect with SegmentModelV2; when RefImage is set the other two are
+// When RefImage is set, SegmentationGranularity and SplitByConnectivity are
 // ignored.
 type SegmentMeshParams struct {
 	Input string  `json:"input"`
@@ -218,7 +218,7 @@ type SmartSegmentParams struct {
 	// SegType is SegTypeImage or SegTypeModel.
 	SegType string `json:"seg_type"`
 
-	// Input is a file_token or URL: a PNG, JPEG or WebP image for
+	// Input is a file_token, URL or task_id: a PNG, JPEG or WebP image for
 	// SegTypeImage, or a GLB model for SegTypeModel.
 	Input string `json:"input"`
 

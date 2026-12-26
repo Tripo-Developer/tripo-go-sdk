@@ -88,7 +88,7 @@ func main() {
 }
 ```
 
-> ⚠️ Model URLs expire ~5 minutes after task completion — download them right away. See `client.DownloadModel(ctx, task)`.
+> ⚠️ Download links are short-lived; query the task again for a fresh one. The files themselves are deleted about 7 days after creation (see `files_expire_at`), so keep your own copy. See `client.DownloadModel(ctx, task)`.
 
 ---
 
@@ -392,11 +392,10 @@ tripo3d.OutputFormatFBX                // "FBX"
 
 | Constant | Value | Notes |
 | --- | --- | --- |
-| `ModelVersionH31` | `v3.1-20260211` | Latest, best quality. `TextToModel`, `ImageToModel` and `MultiviewToModel` send it when `Model` is unset |
+| `ModelVersionH31` | `v3.1-20260211` | High precision; also outputs quads and smart low-poly. `TextToModel`, `ImageToModel` and `MultiviewToModel` send it when `Model` is unset |
 | `ModelVersionH30` | `v3.0-20250812` | Stable, advanced features |
-| `ModelVersionH25` | `v2.5-20250123` | Legacy; does not accept `GeometryQuality` |
 | `ModelVersionP1` | `P1-20260311` | Low-poly, clean topology |
-| `ModelVersionP2` | `P2-20260801` | Next-gen P series, quad output. Preview |
+| `ModelVersionP2` | `P2-20260801` | Next-gen P series, native quad output |
 
 `Quad` is accepted only by `ModelVersionP2` within the P series — sending it with `ModelVersionP1` returns a `400`. P1 also rejects `SmartLowPoly`, `GenerateParts`, and `GeometryQuality`. Enabling `Quad` also forces the output format to **FBX** instead of GLB, so derive the file extension from `ModelURL` rather than assuming `.glb` — use `downloaded.Filename(name)` for that.
 
@@ -404,10 +403,10 @@ tripo3d.OutputFormatFBX                // "FBX"
 
 | Constant group | Used by | Values |
 | --- | --- | --- |
-| `TextureVersionV35` / `V30` / `V25` | `TextureVersion` on the generation endpoints, `Model` on `TextureModel` | `TextureQualityFast` and `Delight` require `TextureVersionV35` |
+| `TextureVersionV35` / `V30` | `TextureVersion` on the generation endpoints, `Model` on `TextureModel` | Server default V3.5; V3.0 now runs as V3.5 |
 | `RigModelV10` / `V25` / `V30` | `RigModel` | `RigModel` sends `RigModelV30` when `Model` is unset. Only V3.0 accepts `RigTypeOthers` and the `actorcore` / `unity` / `unreal` / `vrm` specs |
 | `DecimateModelV10` / `V20` / `V30` | `DecimateMesh` | Server default V2.0; `SmartUV` requires V3.0 |
-| `SegmentModelV1` / `V2` | `SegmentMesh` | Granularity, connectivity split and `RefImage` require V2 (beta) |
+| `SegmentModelV2` | `SegmentMesh` | Server default |
 | `CompletionAI` / `CompletionQuickCap` | `CompleteMesh.CompletionMode` | AI completion (default) or a fast cap of open boundaries |
 | `FBXPresetBlender` / `3dsMax` / `Mixamo` / `BakeScale` | `ConvertModel.FBXPreset` | FBX compatibility profile |
 
@@ -439,7 +438,7 @@ Used by `TextToImage` and `ImageToImage`.
 
 A few parameters are model-specific: `Quality` is accepted only by `chat_image_2` and the 2.5 models (other models reject the request), `Background` only by the 2.5 models, and `AspectRatio` only by the banana models — seedream and chat_image size their output through `Size` instead.
 
-`chat_image_1` and `chat_image_1.5` are omitted deliberately: they retire on 2026-10-23 and 2026-12-01 respectively. If you still need them during migration, pass them through `Extra`.
+`chat_image_1` and `chat_image_1.5` are omitted: they were retired on 2026-10-23 and 2026-12-01.
 
 ---
 

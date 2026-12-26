@@ -171,6 +171,11 @@ type Task struct {
 	ErrorCode    int64  `json:"error_code,omitempty"`
 	ErrorMessage string `json:"error_message,omitempty"`
 
+	// FilesExpired reports that the server has deleted the output files,
+	// which happens about 7 days after creation. Status stays "success" but
+	// Output is nil.
+	FilesExpired bool `json:"files_expired,omitempty"`
+
 	// Raw holds the complete, unparsed JSON object for this task, so callers
 	// can reach fields this struct doesn't model yet.
 	Raw json.RawMessage `json:"-"`
@@ -285,7 +290,8 @@ type TaskList struct {
 	// Tasks maps each task_id the server found to its snapshot.
 	Tasks map[string]Task `json:"tasks"`
 	// Missed lists the requested IDs the server could not find: unknown,
-	// expired, or created with a different API key.
+	// expired, or created with a different API key. It is nil when every
+	// task was found.
 	Missed []string `json:"missed"`
 }
 
@@ -308,7 +314,9 @@ type PresignedUpload struct {
 	PresignedURL string `json:"presigned_url"`
 	// FileToken refers to the uploaded file once the PUT has succeeded.
 	FileToken string `json:"file_token"`
-	// ExpiresIn is the lifetime of PresignedURL in seconds (1800).
+	// ExpiresIn is the expiry in seconds as reported by the server. It
+	// currently does not match the signature's real lifetime, so upload
+	// right away.
 	ExpiresIn int `json:"expires_in"`
 }
 

@@ -313,10 +313,14 @@ func (c *Client) WaitForTask(ctx context.Context, taskID string, opts WaitOption
 // ────────────────────────────── Downloads ───────────────────────────────────
 
 // DownloadModel fetches the primary model URL of a completed task.
-// Returns (nil, nil) when the task has no model output.
+// Returns (nil, nil) when the task has no model output, and an error wrapping
+// ErrFilesExpired when its files have been deleted.
 func (c *Client) DownloadModel(ctx context.Context, task *Task) (*DownloadedModel, error) {
 	u := task.PrimaryModelURL()
 	if u == "" {
+		if task != nil && task.FilesExpired {
+			return nil, fmt.Errorf("tripo3d: DownloadModel: task %s: %w", task.TaskID, ErrFilesExpired)
+		}
 		return nil, nil
 	}
 	data, contentType, err := c.getRaw(ctx, u)

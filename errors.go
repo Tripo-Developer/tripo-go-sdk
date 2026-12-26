@@ -1,9 +1,14 @@
 package tripo3d
 
 import (
+	"errors"
 	"fmt"
 	"time"
 )
+
+// ErrFilesExpired is wrapped by the error Client.DownloadModel returns for a
+// task whose output files the server has already deleted.
+var ErrFilesExpired = errors.New("output files have expired and were deleted by the server")
 
 // APIError is a well-formed `{ code, message, suggestion }` error envelope
 // with a non-zero `code`, as returned by the Tripo3D API.

@@ -41,11 +41,12 @@ type TextToModelParams struct {
 	ExportOrientation *string `json:"export_orientation,omitempty"`
 
 	// TextureVersion selects the texture model; see the TextureVersion
-	// constants. The server picks the default for Model when unset.
+	// constants. The server defaults to TextureVersionV35.
 	TextureVersion *string `json:"texture_version,omitempty"`
 
 	// Delight removes baked-in lighting from the texture. The server
-	// defaults to true; it only takes effect with TextureVersionV35.
+	// defaults to true when TextureVersionV35 is requested explicitly, and
+	// to false otherwise.
 	Delight *bool `json:"delight,omitempty"`
 
 	Style *string `json:"style,omitempty"`
@@ -110,11 +111,12 @@ type ImageToModelParams struct {
 	ExportOrientation *string `json:"export_orientation,omitempty"`
 
 	// TextureVersion selects the texture model; see the TextureVersion
-	// constants. The server picks the default for Model when unset.
+	// constants. The server defaults to TextureVersionV35.
 	TextureVersion *string `json:"texture_version,omitempty"`
 
 	// Delight removes baked-in lighting from the texture. The server
-	// defaults to true; it only takes effect with TextureVersionV35.
+	// defaults to true when TextureVersionV35 is requested explicitly, and
+	// to false otherwise.
 	Delight *bool `json:"delight,omitempty"`
 
 	Style *string `json:"style,omitempty"`
@@ -184,11 +186,12 @@ type MultiviewToModelParams struct {
 	ExportOrientation *string `json:"export_orientation,omitempty"`
 
 	// TextureVersion selects the texture model; see the TextureVersion
-	// constants. The server picks the default for Model when unset.
+	// constants. The server defaults to TextureVersionV35.
 	TextureVersion *string `json:"texture_version,omitempty"`
 
 	// Delight removes baked-in lighting from the texture. The server
-	// defaults to true; it only takes effect with TextureVersionV35.
+	// defaults to true when TextureVersionV35 is requested explicitly, and
+	// to false otherwise.
 	Delight *bool `json:"delight,omitempty"`
 
 	Extra map[string]interface{} `json:"-"`
@@ -250,7 +253,8 @@ func (c *Client) MultiviewToModel(ctx context.Context, params MultiviewToModelPa
 // POST /v3/generation/image-to-splat.
 type ImageToSplatParams struct {
 	// Input is a file_token or URL of a PNG, JPEG or WebP image of at most
-	// 20 MB, ideally at least 256×256 with a clean background.
+	// 20 MB, ideally at least 256×256 with a clean background, or the
+	// task_id of an earlier image generation task.
 	Input string `json:"input"`
 
 	// ModelSeed makes the output reproducible for the same input.
@@ -265,7 +269,7 @@ type ImageToSplatParams struct {
 // DownloadedModel.Filename rather than assuming GLB.
 func (c *Client) ImageToSplat(ctx context.Context, params ImageToSplatParams) (string, error) {
 	if strings.TrimSpace(params.Input) == "" {
-		return "", errors.New("tripo3d: ImageToSplat: Input is required (file_token or URL)")
+		return "", errors.New("tripo3d: ImageToSplat: Input is required (url, file_token, or task_id)")
 	}
 	body, err := buildPayload(params, params.Extra)
 	if err != nil {
@@ -336,7 +340,8 @@ type ImageToImageParams struct {
 
 	// Inputs holds multiple reference images, referenced from Prompt as
 	// "image[1]", "image[2]" and so on. The ceiling depends on the model:
-	// 4 for seedream, 10 for banana, 16 for chat_image. Mutually exclusive
+	// 4 for seedream, 10 for banana, 16 for chat_image. Only URLs and
+	// file_tokens work here; a task_id must go in Input. Mutually exclusive
 	// with Input.
 	Inputs []FileDescriptor `json:"inputs,omitempty"`
 
@@ -407,9 +412,8 @@ func (c *Client) ImageToMultiview(ctx context.Context, params ImageToMultiviewPa
 // EditMultiviewParams are the parameters for
 // POST /v3/generation/edit-multiview.
 type EditMultiviewParams struct {
-	// Input is the task_id of an earlier successful image-to-multiview or
-	// edit-multiview task. The API documents file_token and URL inputs too,
-	// but the service currently rejects anything that is not a task_id.
+	// Input is the task_id of an earlier successful image-to-multiview
+	// task; nothing else is accepted.
 	Input FileDescriptor `json:"input"`
 
 	// Prompts holds 1 to 4 per-view edit instructions.
@@ -423,7 +427,7 @@ type EditMultiviewParams struct {
 // task_id.
 func (c *Client) EditMultiview(ctx context.Context, params EditMultiviewParams) (string, error) {
 	if params.Input.IsEmpty() {
-		return "", errors.New("tripo3d: EditMultiview: Input is required (the task_id of a multiview task)")
+		return "", errors.New("tripo3d: EditMultiview: Input is required (the task_id of an image-to-multiview task)")
 	}
 	if len(params.Prompts) == 0 || len(params.Prompts) > 4 {
 		return "", errors.New("tripo3d: EditMultiview: Prompts must contain 1 to 4 items")
