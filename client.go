@@ -164,6 +164,42 @@ func (c *Client) GetUsage(ctx context.Context, opts UsageOptions) ([]UsageRecord
 	return records, nil
 }
 
+// UsageHistoryOptions selects a page of GET /v3/account/usage/history.
+type UsageHistoryOptions struct {
+	// Start (inclusive) and End (exclusive) bound the task creation time.
+	// They are required and may span at most 31 days.
+	Start, End time.Time
+	// PageSize is the number of records per page, from 1 to 100. The server
+	// defaults to 100.
+	PageSize int
+	// Cursor is the NextCursor of the previous page. Keep Start and End
+	// unchanged while paging.
+	Cursor string
+}
+
+// GetUsageHistory calls GET /v3/account/usage/history and returns the tasks
+// created in a time window with this API key, newest first. Unlike GetUsage
+// it lists successful tasks only. The server allows 60 calls per minute.
+func (c *Client) GetUsageHistory(ctx context.Context, opts UsageHistoryOptions) (*UsageHistoryPage, error) {
+	if opts.Start.IsZero() || opts.End.IsZero() {
+		return nil, errors.New("tripo3d: GetUsageHistory: Start and End are required")
+	}
+	query := url.Values{}
+	query.Set("start_time", opts.Start.Format(time.RFC3339Nano))
+	query.Set("end_time", opts.End.Format(time.RFC3339Nano))
+	if opts.PageSize != 0 {
+		query.Set("page_size", strconv.Itoa(opts.PageSize))
+	}
+	if opts.Cursor != "" {
+		query.Set("cursor", opts.Cursor)
+	}
+	var page UsageHistoryPage
+	if err := c.doJSON(ctx, http.MethodGet, "/account/usage/history?"+query.Encode(), nil, &page); err != nil {
+		return nil, err
+	}
+	return &page, nil
+}
+
 // ─────────────────────────────── Files ─────────────────────────────────────
 
 // UploadFile calls POST /v3/files, uploading a raw file and returning its

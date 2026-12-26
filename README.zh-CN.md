@@ -120,6 +120,7 @@ tripo3d.NewClient(tripo3d.ClientOptions{
 | `ImageToMultiview(ctx, params)` | `POST /generation/image-to-multiview` | 单图 → 4 视角图集 |
 | `EditMultiview(ctx, params)` | `POST /generation/edit-multiview` | 编辑已生成的多视角图集 |
 | `ImageToSplat(ctx, params)` | `POST /generation/image-to-splat` | 单图 → 3D 高斯泼溅（`.splat`） |
+| `ImageToDepth(ctx, params)` | `POST /generation/image-to-depth` | 单图 → 深度图；结果在 `Output.DepthImageURL` |
 
 ### 模型后处理
 
@@ -133,6 +134,11 @@ tripo3d.NewClient(tripo3d.ClientOptions{
 | `CompleteMesh(ctx, params)` | `POST /mesh/complete` | 网格补全 / 修复 |
 | `DecimateMesh(ctx, params)` | `POST /mesh/decimate` | 减面 / 重拓扑 |
 | `MeshUV(ctx, params)` | `POST /mesh/uv` | 重新展 UV，并映射原有贴图 / 骨骼 / 动画；额外返回 UV 布局预览图 |
+| `PrintAutofix(ctx, params)` | `POST /mesh/print-autofix` | 检查可打印性（免费），可选自动修复（产出新模型时收 10 积分）；检查结果在 `Output.Printable` |
+| `CreateSegmentMaskSession(ctx, params)` | `POST /mesh/segment-mask/sessions` | 建立会话，用对话为图片画分割 Mask；见[对话式分割 Mask](#对话式分割-mask) |
+| `SendSegmentMaskMessage(ctx, sessionID, content, opts)` | `POST /mesh/segment-mask/sessions/{session_id}/messages` | 发送一条指令，返回文字回复或新一版 Mask |
+| `GetSegmentMaskSession(ctx, sessionID)` | `GET /mesh/segment-mask/sessions/{session_id}` | 查询会话及其全部 Mask 和对话记录 |
+| `FinishSegmentMaskSession(ctx, sessionID, maskVersion)` | `POST /mesh/segment-mask/sessions/{session_id}/finish` | 选定 Mask 版本，结束会话并结算积分 |
 
 ### 动画
 
@@ -154,6 +160,7 @@ tripo3d.NewClient(tripo3d.ClientOptions{
 | `PresignUpload(ctx, format)` | `POST /files/presign` | 预留 `file_token` 和用于 PUT 的存储地址 |
 | `GetBalance(ctx)` | `GET /account/balance` | 查询账户余额 |
 | `GetUsage(ctx, opts)` | `GET /account/usage` | 按任务列出积分消耗，最新的在前（`Limit` 最大 200，可用 `Offset` 翻页） |
+| `GetUsageHistory(ctx, opts)` | `GET /account/usage/history` | 查询最长 31 天内每个任务的用量，含金额和标签，游标翻页 |
 | `DownloadModel(ctx, task)` | — | 把任务的主模型 URL 下载为 `[]byte` |
 | `VerifyWebhook(payload, header, secret, opts)` | — | 校验并解析一次 webhook 推送 |
 
@@ -231,6 +238,57 @@ importID, err := client.ImportModel(ctx, tripo3d.ImportModelParams{Input: upload
 client.WaitForTask(ctx, importID, tripo3d.WaitOptions{})
 rigID, err := client.RigModel(ctx, tripo3d.RigModelParams{Input: importID})
 ```
+
+### 对话式分割 Mask
+
+在会话里用自然语言描述图片怎么分部件，查看生成的 Mask，不满意就继续提要求。选定的 Mask 可以直接用于 `SegmentMesh`：
+
+```go
+session, err := client.CreateSegmentMaskSession(ctx, tripo3d.SegmentMaskSessionParams{Image: imageToken})
+if err != nil {
+	log.Fatal(err)
+}
+
+// 画一张 Mask 通常需要 30–90 秒。
+reply, err := client.SendSegmentMaskMessage(ctx, session.SessionID, "把底座和立柱分成不同部件", tripo3d.SegmentMaskMessageOptions{
+	OnProgress: func(text string) { log.Print(text) },
+})
+
+// 出错时也务必结束会话，结束时才会结算积分。
+var version *int64
+if err == nil && reply.Type == tripo3d.SegmentMaskReplyMask {
+	version = tripo3d.Int64(reply.MaskVersion)
+}
+result, err := client.FinishSegmentMaskSession(ctx, session.SessionID, version)
+if err != nil {
+	log.Fatal(err)
+}
+log.Printf("实扣积分: %v", result.ChargedCredits)
+
+// 选定版本后，会话 ID 可以直接作为参考图。
+if result.TaskStatus == tripo3d.TaskStatusSuccess {
+	segmentID, err := client.SegmentMesh(ctx, tripo3d.SegmentMeshParams{
+		Input:    modelID,
+		RefImage: tripo3d.String(session.SessionID),
+	})
+}
+```
+
+建会话会预扣 200 积分。结束时按每张 Mask 15 积分 + 每轮 4 积分结算，最多 200，其余退回；版本传 `nil` 表示不选 Mask 直接结束。每个会话最多 8 张 Mask、20 轮、20 分钟。即使客户端超时设得更短，发消息也会最多等待 300 秒；结果不明的失败不会自动重发。达到张数或轮次上限时，回复类型是 `limit_reached`，会话此时已经结算，再次结束只会返回相同结果。
+
+### 给任务打标签
+
+所有创建 v3 任务的方法都支持 `Metadata`（字符串键值对）和 `ExternalTaskID`（你自己的 ID）。任务查询、webhook 和 `GetUsageHistory` 会原样返回它们，方便与自己的系统对账：
+
+```go
+taskID, err := client.TextToModel(ctx, tripo3d.TextToModelParams{
+	Prompt:         "一把木椅",
+	Metadata:       map[string]string{"project": "demo"},
+	ExternalTaskID: tripo3d.String("order-1024"),
+})
+```
+
+它们只是标签：`ExternalTaskID` 不会对重复提交去重。
 
 ---
 
@@ -398,12 +456,13 @@ tripo3d.OutputFormatFBX                // "FBX"
 
 | 常量 | 取值 | 说明 |
 | --- | --- | --- |
+| `ModelVersionH35` | `v3.5-20261108` | 最新旗舰，细节最好，三角面上限 200 万，也是唯一支持 `Upscale` 的模型。不支持 `Quad` 和 `SmartLowPoly` |
 | `ModelVersionH31` | `v3.1-20260211` | 高精度版本，也支持四边面与智能低模。`TextToModel`、`ImageToModel`、`MultiviewToModel` 在未设置 `Model` 时自动发送它 |
 | `ModelVersionH30` | `v3.0-20250812` | 稳定版，支持高级特性 |
 | `ModelVersionP1` | `P1-20260311` | 低面数，干净拓扑 |
 | `ModelVersionP2` | `P2-20260801` | 新一代 P 系列，原生四边面输出 |
 
-P 系列中只有 `ModelVersionP2` 支持 `Quad`，传给 `ModelVersionP1` 会返回 `400`。P1 同样不支持 `SmartLowPoly`、`GenerateParts` 和 `GeometryQuality`。
+`Quad` 只有 H3.1、H3.0 和 `ModelVersionP2` 支持，传给 `ModelVersionP1` 会返回 `400`。P1 同样不支持 `SmartLowPoly`、`GenerateParts` 和 `GeometryQuality`。
 
 另外，开启 `Quad` 会把输出格式强制为 **FBX** 而非 GLB，所以请从 `ModelURL` 推导扩展名，不要假定是 `.glb` —— 用 `downloaded.Filename(name)` 即可。
 
@@ -411,12 +470,15 @@ P 系列中只有 `ModelVersionP2` 支持 `Quad`，传给 `ModelVersionP1` 会�
 
 | 常量组 | 用于 | 说明 |
 | --- | --- | --- |
-| `TextureVersionV35` / `V30` | 生成接口的 `TextureVersion`、`TextureModel` 的 `Model` | 服务端默认 V3.5；传 V3.0 也按 V3.5 执行 |
+| `TextureVersionV35` / `V30` / `S10` | 生成接口的 `TextureVersion`、`TextureModel` 的 `Model` | 服务端默认 V3.5；传 V3.0 也按 V3.5 执行；S1.0 是最新的贴图模型，只支持 `standard` 质量 |
 | `RigModelV10` / `V25` / `V30` | `RigModel` | 未设置 `Model` 时 `RigModel` 会发送 `RigModelV30`。只有 V3.0 支持 `RigTypeOthers` 以及 `actorcore` / `unity` / `unreal` / `vrm` 骨骼规范 |
-| `DecimateModelV10` / `V20` / `V30` | `DecimateMesh` | 服务端默认 V2.0；`SmartUV` 只能配合 V3.0 |
+| `DecimateModelV10` / `V20` / `V30` / `V40` | `DecimateMesh` | 服务端默认 V2.0；`SmartUV` 只能配合 V3.0 或 V4.0 |
 | `SegmentModelV2` | `SegmentMesh` | 服务端默认版本 |
 | `CompletionAI` / `CompletionQuickCap` | `CompleteMesh.CompletionMode` | AI 补全（默认）或快速封口 |
 | `FBXPresetBlender` / `3dsMax` / `Mixamo` / `BakeScale` | `ConvertModel.FBXPreset` | FBX 兼容性预设 |
+| `ScaleModeFactor` / `Height` / `LongestSide` | `ConvertModel.ScaleMode` | 须与 `ScaleValue` 同时传：倍数，或以**米**为单位的目标尺寸。不能与旧参数 `ScaleFactor` 同用 |
+| `TexturePackagingEmbedded` / `Zip` | `ConvertModel.TexturePackaging` | 仅限 FBX 输出：贴图嵌在文件里（默认），或输出一个包含 FBX 和贴图目录的 ZIP |
+| `SegmentationModePart` / `Color` | `SegmentMesh.SegmentationMode` | 按部件拆分（默认）或按颜色区域拆分；按颜色时必须传 `Prompt`，且不能带参考图 |
 
 重新贴图使用嵌套的 `TexturePrompt`。`Text`、`Image`、`Images` 三者互斥，`StyleImage` 只能和 `Text` 搭配：
 
@@ -474,6 +536,7 @@ go test ./...     # 完全 hermetic —— 用 httptest.Server 模拟 HTTP 层�
 client.go       # Client、NewClient、任务/账户/下载相关方法
 generation.go   # 文本/图片/多视角 -to-model + 图像生成参数与方法
 postprocess.go  # models/texture、models/convert、mesh/* 参数与方法
+segmentmask.go  # 分割会话的参数、方法与事件流解析
 animation.go    # rig-check、rig、retarget 参数与方法
 http.go         # net/http 封装（重试 + envelope 解析）
 errors.go       # APIError、RequestError、TaskError、TimeoutError

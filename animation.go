@@ -10,6 +10,11 @@ import (
 type RigCheckParams struct {
 	Input string `json:"input"`
 
+	// Metadata and ExternalTaskID label the task with your own data; see
+	// Task.Metadata for the accepted format.
+	Metadata       map[string]string `json:"metadata,omitempty"`
+	ExternalTaskID *string           `json:"external_task_id,omitempty"`
+
 	Extra map[string]interface{} `json:"-"`
 }
 
@@ -39,6 +44,11 @@ type RigModelParams struct {
 	RigType   *string `json:"rig_type,omitempty"`
 	Spec      *string `json:"spec,omitempty"`
 	OutFormat *string `json:"out_format,omitempty"`
+
+	// Metadata and ExternalTaskID label the task with your own data; see
+	// Task.Metadata for the accepted format.
+	Metadata       map[string]string `json:"metadata,omitempty"`
+	ExternalTaskID *string           `json:"external_task_id,omitempty"`
 
 	Extra map[string]interface{} `json:"-"`
 }
@@ -70,6 +80,11 @@ type RetargetAnimationParams struct {
 	BakeAnimation      *bool    `json:"bake_animation,omitempty"`
 	ExportWithGeometry *bool    `json:"export_with_geometry,omitempty"`
 	AnimateInPlace     *bool    `json:"animate_in_place,omitempty"`
+
+	// Metadata and ExternalTaskID label the task with your own data; see
+	// Task.Metadata for the accepted format.
+	Metadata       map[string]string `json:"metadata,omitempty"`
+	ExternalTaskID *string           `json:"external_task_id,omitempty"`
 
 	Extra map[string]interface{} `json:"-"`
 }

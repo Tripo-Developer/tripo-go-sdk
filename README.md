@@ -123,6 +123,7 @@ Every generation method returns a `task_id` (`string`). Use `WaitForTask` to awa
 | `ImageToMultiview(ctx, params)` | `POST /generation/image-to-multiview` | Image → 4-view sheet |
 | `EditMultiview(ctx, params)` | `POST /generation/edit-multiview` | Refine multiview output |
 | `ImageToSplat(ctx, params)` | `POST /generation/image-to-splat` | Single image → 3D Gaussian splat (`.splat`) |
+| `ImageToDepth(ctx, params)` | `POST /generation/image-to-depth` | Single image → depth map; result in `Output.DepthImageURL` |
 
 ### Model post-processing
 
@@ -136,6 +137,11 @@ Every generation method returns a `task_id` (`string`). Use `WaitForTask` to awa
 | `CompleteMesh(ctx, params)` | `POST /mesh/complete` | Mesh completion / repair |
 | `DecimateMesh(ctx, params)` | `POST /mesh/decimate` | Retopology / face-count reduction |
 | `MeshUV(ctx, params)` | `POST /mesh/uv` | Re-unwrap UVs, remapping textures / rig / animations; also returns a UV layout preview |
+| `PrintAutofix(ctx, params)` | `POST /mesh/print-autofix` | Printability check (free), with optional repair (10 credits when it produces a new model); check result in `Output.Printable` |
+| `CreateSegmentMaskSession(ctx, params)` | `POST /mesh/segment-mask/sessions` | Open a chat session that draws a segmentation mask for an image; see [Interactive segmentation masks](#interactive-segmentation-masks) |
+| `SendSegmentMaskMessage(ctx, sessionID, content, opts)` | `POST /mesh/segment-mask/sessions/{session_id}/messages` | Send one instruction; the reply is text or a new mask version |
+| `GetSegmentMaskSession(ctx, sessionID)` | `GET /mesh/segment-mask/sessions/{session_id}` | Fetch the session with all its masks and messages |
+| `FinishSegmentMaskSession(ctx, sessionID, maskVersion)` | `POST /mesh/segment-mask/sessions/{session_id}/finish` | Pick a mask version, close the session and settle its credits |
 
 ### Animation
 
@@ -157,6 +163,7 @@ Every generation method returns a `task_id` (`string`). Use `WaitForTask` to awa
 | `PresignUpload(ctx, format)` | `POST /files/presign` | Reserve a `file_token` and a storage URL to PUT to |
 | `GetBalance(ctx)` | `GET /account/balance` | Account credit balance |
 | `GetUsage(ctx, opts)` | `GET /account/usage` | Credits consumed per task, newest first (`Limit` up to 200, `Offset`) |
+| `GetUsageHistory(ctx, opts)` | `GET /account/usage/history` | Per-task usage in a time window of up to 31 days, with amounts and labels; cursor-paged |
 | `DownloadModel(ctx, task)` | — | Download the primary model URL into a `[]byte` |
 | `VerifyWebhook(payload, header, secret, opts)` | — | Verify and decode a webhook delivery |
 
@@ -234,6 +241,57 @@ importID, err := client.ImportModel(ctx, tripo3d.ImportModelParams{Input: upload
 client.WaitForTask(ctx, importID, tripo3d.WaitOptions{})
 rigID, err := client.RigModel(ctx, tripo3d.RigModelParams{Input: importID})
 ```
+
+### Interactive segmentation masks
+
+A mask session lets you describe in plain language how an image should be split into parts, review the mask, and ask for changes. The chosen mask then drives `SegmentMesh`:
+
+```go
+session, err := client.CreateSegmentMaskSession(ctx, tripo3d.SegmentMaskSessionParams{Image: imageToken})
+if err != nil {
+	log.Fatal(err)
+}
+
+// Drawing a mask usually takes 30–90 seconds.
+reply, err := client.SendSegmentMaskMessage(ctx, session.SessionID, "Split the base and the posts into separate parts", tripo3d.SegmentMaskMessageOptions{
+	OnProgress: func(text string) { log.Print(text) },
+})
+
+// Always finish the session, even after an error: that is what settles the bill.
+var version *int64
+if err == nil && reply.Type == tripo3d.SegmentMaskReplyMask {
+	version = tripo3d.Int64(reply.MaskVersion)
+}
+result, err := client.FinishSegmentMaskSession(ctx, session.SessionID, version)
+if err != nil {
+	log.Fatal(err)
+}
+log.Printf("credits charged: %v", result.ChargedCredits)
+
+// The session ID works as the reference image once a version was picked.
+if result.TaskStatus == tripo3d.TaskStatusSuccess {
+	segmentID, err := client.SegmentMesh(ctx, tripo3d.SegmentMeshParams{
+		Input:    modelID,
+		RefImage: tripo3d.String(session.SessionID),
+	})
+}
+```
+
+Opening a session holds 200 credits. Finishing charges 15 per mask plus 4 per turn, at most 200, and releases the rest; pass `nil` as the version to close without picking a mask. A session is limited to 8 masks, 20 turns and 20 minutes. Messages wait up to 300 seconds regardless of a shorter client timeout, and are never resent automatically after an ambiguous failure. At the mask or turn limit the reply type is `limit_reached` and the session is already settled; finishing it again just returns the same result.
+
+### Labelling tasks
+
+Every method that creates a v3 task accepts `Metadata` (string key/value pairs) and `ExternalTaskID` (your own ID). Both come back unchanged in task queries, webhooks and `GetUsageHistory`, which makes it easy to match Tripo tasks to your own records:
+
+```go
+taskID, err := client.TextToModel(ctx, tripo3d.TextToModelParams{
+	Prompt:         "a wooden chair",
+	Metadata:       map[string]string{"project": "demo"},
+	ExternalTaskID: tripo3d.String("order-1024"),
+})
+```
+
+They are labels only: `ExternalTaskID` does not deduplicate submissions.
 
 ---
 
@@ -392,23 +450,27 @@ tripo3d.OutputFormatFBX                // "FBX"
 
 | Constant | Value | Notes |
 | --- | --- | --- |
+| `ModelVersionH35` | `v3.5-20261108` | Latest flagship: highest detail, up to 2M triangles, and the only model that accepts `Upscale`. Rejects `Quad` and `SmartLowPoly` |
 | `ModelVersionH31` | `v3.1-20260211` | High precision; also outputs quads and smart low-poly. `TextToModel`, `ImageToModel` and `MultiviewToModel` send it when `Model` is unset |
 | `ModelVersionH30` | `v3.0-20250812` | Stable, advanced features |
 | `ModelVersionP1` | `P1-20260311` | Low-poly, clean topology |
 | `ModelVersionP2` | `P2-20260801` | Next-gen P series, native quad output |
 
-`Quad` is accepted only by `ModelVersionP2` within the P series — sending it with `ModelVersionP1` returns a `400`. P1 also rejects `SmartLowPoly`, `GenerateParts`, and `GeometryQuality`. Enabling `Quad` also forces the output format to **FBX** instead of GLB, so derive the file extension from `ModelURL` rather than assuming `.glb` — use `downloaded.Filename(name)` for that.
+`Quad` is accepted by H3.1, H3.0 and `ModelVersionP2` — sending it with `ModelVersionP1` returns a `400`. P1 also rejects `SmartLowPoly`, `GenerateParts`, and `GeometryQuality`. Enabling `Quad` also forces the output format to **FBX** instead of GLB, so derive the file extension from `ModelURL` rather than assuming `.glb` — use `downloaded.Filename(name)` for that.
 
 ### Texture, rigging and post-processing models
 
 | Constant group | Used by | Values |
 | --- | --- | --- |
-| `TextureVersionV35` / `V30` | `TextureVersion` on the generation endpoints, `Model` on `TextureModel` | Server default V3.5; V3.0 now runs as V3.5 |
+| `TextureVersionV35` / `V30` / `S10` | `TextureVersion` on the generation endpoints, `Model` on `TextureModel` | Server default V3.5; V3.0 now runs as V3.5; S1.0 is the newest texture model and accepts only `standard` quality |
 | `RigModelV10` / `V25` / `V30` | `RigModel` | `RigModel` sends `RigModelV30` when `Model` is unset. Only V3.0 accepts `RigTypeOthers` and the `actorcore` / `unity` / `unreal` / `vrm` specs |
-| `DecimateModelV10` / `V20` / `V30` | `DecimateMesh` | Server default V2.0; `SmartUV` requires V3.0 |
+| `DecimateModelV10` / `V20` / `V30` / `V40` | `DecimateMesh` | Server default V2.0; `SmartUV` requires V3.0 or V4.0 |
 | `SegmentModelV2` | `SegmentMesh` | Server default |
 | `CompletionAI` / `CompletionQuickCap` | `CompleteMesh.CompletionMode` | AI completion (default) or a fast cap of open boundaries |
 | `FBXPresetBlender` / `3dsMax` / `Mixamo` / `BakeScale` | `ConvertModel.FBXPreset` | FBX compatibility profile |
+| `ScaleModeFactor` / `Height` / `LongestSide` | `ConvertModel.ScaleMode` | Send together with `ScaleValue`: a multiplier, or a target size in **metres**. Cannot be combined with the older `ScaleFactor` |
+| `TexturePackagingEmbedded` / `Zip` | `ConvertModel.TexturePackaging` | FBX output only: textures embedded in the file (default), or a ZIP holding the FBX and its texture folder |
+| `SegmentationModePart` / `Color` | `SegmentMesh.SegmentationMode` | Split by part (default) or by color region; color needs `Prompt` and no reference image |
 
 Re-texturing takes a nested `TexturePrompt`. `Text`, `Image` and `Images` are mutually exclusive, and `StyleImage` only goes with `Text`:
 
@@ -466,6 +528,7 @@ Source tree:
 client.go       # Client, NewClient, task/account/download methods
 generation.go   # text/image/multiview -to-model + image generation params & methods
 postprocess.go  # models/texture, models/convert, mesh/* params & methods
+segmentmask.go  # mask session params, methods & event-stream parsing
 animation.go    # rig-check, rig, retarget params & methods
 http.go         # net/http wrapper with retry + envelope parsing
 errors.go       # APIError, RequestError, TaskError, TimeoutError

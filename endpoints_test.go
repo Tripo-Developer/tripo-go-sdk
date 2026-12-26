@@ -34,6 +34,26 @@ func TestNewTaskEndpointsSendTheirPayloads(t *testing.T) {
 		{"import", "/models/import", func() (string, error) {
 			return client.ImportModel(ctx, ImportModelParams{Input: "https://ex.com/a.glb"})
 		}, `{"input":"https://ex.com/a.glb"}`},
+		{"depth", "/generation/image-to-depth", func() (string, error) {
+			return client.ImageToDepth(ctx, ImageToDepthParams{Input: "file_img", Kind: String(DepthKindColor), ProcessRes: Int64(1008)})
+		}, `{"input":"file_img","kind":"color","process_res":1008}`},
+		{"print autofix", "/mesh/print-autofix", func() (string, error) {
+			return client.PrintAutofix(ctx, PrintAutofixParams{Input: "t1", MaxSize3DPrinter: 100, Autofix3DPrinter: Bool(true)})
+		}, `{"input":"t1","max_size_3d_printer":100,"autofix_3d_printer":true}`},
+		{"convert scale", "/models/convert", func() (string, error) {
+			return client.ConvertModel(ctx, ConvertModelParams{
+				Input: "t1", Format: "FBX", ScaleMode: String(ScaleModeHeight), ScaleValue: Float64(0.2), TexturePackaging: String(TexturePackagingZip),
+			})
+		}, `{"input":"t1","format":"FBX","scale_mode":"height","scale_value":0.2,"texture_packaging":"zip"}`},
+		{"segment color", "/mesh/segment", func() (string, error) {
+			return client.SegmentMesh(ctx, SegmentMeshParams{Input: "t1", SegmentationMode: String(SegmentationModeColor), Prompt: String("by color")})
+		}, `{"input":"t1","segmentation_mode":"color","prompt":"by color"}`},
+		{"labels", "/generation/text-to-model", func() (string, error) {
+			return client.TextToModel(ctx, TextToModelParams{
+				Prompt: "cat", Model: String(ModelVersionH35), Upscale: Bool(true),
+				Metadata: map[string]string{"team": "art"}, ExternalTaskID: String("order-1"),
+			})
+		}, `{"prompt":"cat","model":"v3.5-20261108","upscale":true,"metadata":{"team":"art"},"external_task_id":"order-1"}`},
 		{"smartsegment image", "/mesh/smartsegment", func() (string, error) {
 			return client.SmartSegment(ctx, SmartSegmentParams{
 				SegType: SegTypeImage, Input: "file_img", Granularity: String(SmartSegmentFine), Hint: String("sword"),
@@ -230,5 +250,105 @@ func TestVerifyWebhookRejectsTamperedOrStaleDeliveries(t *testing.T) {
 		if _, err := VerifyWebhook([]byte(tc.body), tc.header, tc.secret, tc.opts); !errors.Is(err, ErrWebhookSignature) {
 			t.Errorf("%s: expected ErrWebhookSignature, got %v", name, err)
 		}
+	}
+}
+
+func TestConvertSegmentAndPrintRejectInvalidParamsWithoutCallingTheAPI(t *testing.T) {
+	_, client := newTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+		t.Fatalf("unexpected request to %s", r.URL.Path)
+	})
+	ctx := context.Background()
+	for name, call := range map[string]func() (string, error){
+		"scale mode alone": func() (string, error) {
+			return client.ConvertModel(ctx, ConvertModelParams{Input: "t", Format: "STL", ScaleMode: String(ScaleModeHeight)})
+		},
+		"scale value alone": func() (string, error) {
+			return client.ConvertModel(ctx, ConvertModelParams{Input: "t", Format: "STL", ScaleValue: Float64(1)})
+		},
+		"scale mode and factor": func() (string, error) {
+			return client.ConvertModel(ctx, ConvertModelParams{
+				Input: "t", Format: "STL", ScaleMode: String(ScaleModeHeight), ScaleValue: Float64(1), ScaleFactor: Float64(2),
+			})
+		},
+		"color without prompt": func() (string, error) {
+			return client.SegmentMesh(ctx, SegmentMeshParams{Input: "t", SegmentationMode: String(SegmentationModeColor)})
+		},
+		"color with ref image": func() (string, error) {
+			return client.SegmentMesh(ctx, SegmentMeshParams{
+				Input: "t", SegmentationMode: String(SegmentationModeColor), Prompt: String("x"), RefImage: String("file_m"),
+			})
+		},
+		"print without size":  func() (string, error) { return client.PrintAutofix(ctx, PrintAutofixParams{Input: "t"}) },
+		"depth without input": func() (string, error) { return client.ImageToDepth(ctx, ImageToDepthParams{}) },
+	} {
+		if _, err := call(); err == nil {
+			t.Errorf("%s: expected an error", name)
+		}
+	}
+}
+
+func TestTaskDecodesCostLabelsAndNewOutputs(t *testing.T) {
+	_, client := newTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, 200, map[string]interface{}{"code": 0, "data": map[string]interface{}{
+			"task_id": "t1", "type": "autofix_3d_printer", "status": "success",
+			"credits_consumed": 10, "cost_amount": "0.70", "currency": "CNY",
+			"files_expired": false, "files_expire_at": "2026-12-09T00:00:00Z",
+			"metadata": map[string]string{"team": "art"}, "external_task_id": "order-1",
+			"output": map[string]interface{}{
+				"printable":       map[string]interface{}{"watertight": false, "non_manifold": 3, "thinwall_ratio": -1},
+				"depth_image_url": "https://cdn/d.png", "mask_version": 2,
+				"normalize_scale": 0.5, "normalize_translation": []float64{1, 2, 3},
+			},
+		}})
+	})
+	task, err := client.GetTask(context.Background(), "t1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if task.CostAmount != "0.70" || task.Currency != "CNY" || task.FilesExpireAt == "" || task.Metadata["team"] != "art" || task.ExternalTaskID != "order-1" {
+		t.Errorf("task = %+v", task)
+	}
+	out := task.Output
+	if *out.Printable != (Printable{NonManifold: 3, ThinwallRatio: -1}) || out.DepthImageURL != "https://cdn/d.png" || out.MaskVersion != 2 {
+		t.Errorf("output = %+v", out)
+	}
+	if *out.NormalizeScale != 0.5 || !reflect.DeepEqual(out.NormalizeTranslation, []float64{1, 2, 3}) {
+		t.Errorf("normalization = %v, %v", *out.NormalizeScale, out.NormalizeTranslation)
+	}
+}
+
+func TestGetUsageHistoryPages(t *testing.T) {
+	var query map[string][]string
+	_, client := newTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/account/usage/history" {
+			t.Fatalf("unexpected path: %s", r.URL.Path)
+		}
+		query = r.URL.Query()
+		writeJSON(w, 200, map[string]interface{}{"code": 0, "data": map[string]interface{}{
+			"items": []map[string]interface{}{{
+				"task_id": "t1", "type": "text_to_model", "model_version": ModelVersionH31, "status": "success",
+				"credits_consumed": 30, "cost_amount": "2.10", "currency": "CNY", "created_at": "x", "external_task_id": "order-1",
+			}},
+			"has_more": false, "next_cursor": nil,
+		}})
+	})
+	ctx := context.Background()
+	start := time.Date(2026, 10, 1, 0, 0, 0, 0, time.FixedZone("CST", 8*3600))
+	page, err := client.GetUsageHistory(ctx, UsageHistoryOptions{Start: start, End: start.AddDate(0, 0, 31), PageSize: 50, Cursor: "c1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string][]string{
+		"start_time": {"2026-10-01T00:00:00+08:00"}, "end_time": {"2026-11-01T00:00:00+08:00"},
+		"page_size": {"50"}, "cursor": {"c1"},
+	}
+	if !reflect.DeepEqual(query, want) {
+		t.Errorf("query = %v", query)
+	}
+	if page.HasMore || page.NextCursor != "" || page.Items[0].CostAmount != "2.10" || page.Items[0].ExternalTaskID != "order-1" {
+		t.Errorf("page = %+v", page)
+	}
+	if _, err := client.GetUsageHistory(ctx, UsageHistoryOptions{Start: start}); err == nil {
+		t.Error("expected an error without End")
 	}
 }

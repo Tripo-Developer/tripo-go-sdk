@@ -158,6 +158,19 @@ type Task struct {
 	// produce fractional values that integer parsing would truncate.
 	CreditsConsumed float64 `json:"credits_consumed,omitempty"`
 
+	// CostAmount is the same charge as a decimal string in Currency, e.g.
+	// "2.80" and "CNY".
+	CostAmount string `json:"cost_amount,omitempty"`
+	Currency   string `json:"currency,omitempty"`
+
+	// Metadata and ExternalTaskID are the labels the task was created with.
+	// Metadata holds up to 16 pairs: keys are at most 40 lower-case letters,
+	// digits or underscores and start with a letter, and values are 1 to 128
+	// characters without "@". ExternalTaskID is 1 to 64 letters, digits or
+	// any of "_.:-".
+	Metadata       map[string]string `json:"metadata,omitempty"`
+	ExternalTaskID string            `json:"external_task_id,omitempty"`
+
 	// CreatedAt and CompletedAt are ISO 8601 timestamps. CompletedAt is
 	// empty until the task reaches a terminal status.
 	CreatedAt   string `json:"created_at,omitempty"`
@@ -175,6 +188,8 @@ type Task struct {
 	// which happens about 7 days after creation. Status stays "success" but
 	// Output is nil.
 	FilesExpired bool `json:"files_expired,omitempty"`
+	// FilesExpireAt is the ISO 8601 time the output files are deleted.
+	FilesExpireAt string `json:"files_expire_at,omitempty"`
 
 	// Raw holds the complete, unparsed JSON object for this task, so callers
 	// can reach fields this struct doesn't model yet.
@@ -227,11 +242,28 @@ type TaskOutput struct {
 	// by Client.SmartSegment: the segmented model, the segmentation mask,
 	// the part list it detected, and the IDs of the segmentation and
 	// generation tasks it ran internally.
+	//
+	// A segment mask session also reports its chosen mask in MaskURL, along
+	// with its MaskVersion.
 	SegModelURL string `json:"seg_model_url,omitempty"`
 	MaskURL     string `json:"mask_url,omitempty"`
 	Prompt      string `json:"prompt,omitempty"`
 	SegTaskID   string `json:"seg_task_id,omitempty"`
 	ModelTaskID string `json:"model_task_id,omitempty"`
+	MaskVersion int64  `json:"mask_version,omitempty"`
+
+	// DepthImageURL is the depth map produced by Client.ImageToDepth.
+	DepthImageURL string `json:"depth_image_url,omitempty"`
+
+	// Printable is the verdict of Client.PrintAutofix.
+	Printable *Printable `json:"printable,omitempty"`
+
+	// NormalizeScale and NormalizeTranslation describe how an external model
+	// was normalized on import: normalized = original × NormalizeScale +
+	// NormalizeTranslation. NormalizeTranslation is [x, y, z], or nil when
+	// the server did not report it.
+	NormalizeScale       *float64  `json:"normalize_scale,omitempty"`
+	NormalizeTranslation []float64 `json:"normalize_translation,omitempty"`
 
 	Riggable *bool  `json:"riggable,omitempty"`
 	RigType  string `json:"rig_type,omitempty"`
@@ -285,6 +317,17 @@ func (o *TaskOutput) IsRiggable() bool {
 	return o != nil && o.Riggable != nil && *o.Riggable
 }
 
+// Printable reports how suitable a model is for 3D printing.
+type Printable struct {
+	// Watertight is true when every part is closed.
+	Watertight bool `json:"watertight"`
+	// NonManifold counts the non-manifold vertices and edges.
+	NonManifold int64 `json:"non_manifold"`
+	// ThinwallRatio is the share of the surface thinner than 1 mm, from 0 to
+	// 1, or -1 when the model is not watertight and it cannot be measured.
+	ThinwallRatio float64 `json:"thinwall_ratio"`
+}
+
 // TaskList is the POST /v3/tasks/list response payload.
 type TaskList struct {
 	// Tasks maps each task_id the server found to its snapshot.
@@ -299,6 +342,12 @@ type TaskList struct {
 type Balance struct {
 	Balance float64 `json:"balance"`
 	Frozen  float64 `json:"frozen,omitempty"`
+
+	// BalanceAmount and FrozenAmount are the same values as decimal strings
+	// in Currency, e.g. "700.00" and "CNY".
+	BalanceAmount string `json:"balance_amount,omitempty"`
+	FrozenAmount  string `json:"frozen_amount,omitempty"`
+	Currency      string `json:"currency,omitempty"`
 }
 
 // UploadedFile is the POST /v3/files response payload.
@@ -327,8 +376,38 @@ type UsageRecord struct {
 	Type            string     `json:"type"`
 	Status          TaskStatus `json:"status"`
 	CreditsConsumed float64    `json:"credits_consumed"`
+	// CostAmount is the same charge as a decimal string in Currency.
+	CostAmount string `json:"cost_amount,omitempty"`
+	Currency   string `json:"currency,omitempty"`
 	// CreatedAt is an ISO 8601 timestamp.
 	CreatedAt string `json:"created_at"`
+}
+
+// UsageHistoryPage is the GET /v3/account/usage/history response payload.
+type UsageHistoryPage struct {
+	Items []UsageHistoryRecord `json:"items"`
+	// HasMore reports whether NextCursor leads to another page.
+	HasMore    bool   `json:"has_more"`
+	NextCursor string `json:"next_cursor"`
+}
+
+// UsageHistoryRecord is one successful task of a UsageHistoryPage.
+type UsageHistoryRecord struct {
+	TaskID string `json:"task_id"`
+	Type   string `json:"type"`
+	// ModelVersion is empty for task types without a model version.
+	ModelVersion    string     `json:"model_version,omitempty"`
+	Status          TaskStatus `json:"status"`
+	CreditsConsumed float64    `json:"credits_consumed"`
+	// CostAmount is the same charge as a decimal string in Currency.
+	CostAmount string `json:"cost_amount"`
+	Currency   string `json:"currency"`
+	// CreatedAt and CompletedAt are ISO 8601 timestamps.
+	CreatedAt   string `json:"created_at"`
+	CompletedAt string `json:"completed_at,omitempty"`
+	// Metadata and ExternalTaskID are the labels the task was created with.
+	Metadata       map[string]string `json:"metadata,omitempty"`
+	ExternalTaskID string            `json:"external_task_id,omitempty"`
 }
 
 // DownloadedModel is the result of Client.DownloadModel.

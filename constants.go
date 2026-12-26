@@ -136,6 +136,10 @@ const (
 // generation endpoints. Kept as plain strings (not a closed type) since
 // Tripo3D regularly ships new model versions.
 const (
+	// ModelVersionH35 is the flagship H series model. It accepts Upscale and
+	// up to 2,000,000 triangles (5,000,000 with detailed geometry), but
+	// rejects Quad and SmartLowPoly.
+	ModelVersionH35 = "v3.5-20261108"
 	ModelVersionH31 = "v3.1-20260211"
 	ModelVersionH30 = "v3.0-20250812"
 	// Deprecated: retired by Tripo3D on 2026-12-01; requests fail with code
@@ -153,6 +157,9 @@ const (
 // The server defaults to TextureVersionV35.
 const (
 	TextureVersionV35 = "v3.5-20260815"
+	// TextureVersionS10 must be requested explicitly and only supports the
+	// standard TextureQuality.
+	TextureVersionS10 = "S-v1.0-20261209"
 	// TextureVersionV30 is still accepted, but the server runs it as
 	// TextureVersionV35.
 	TextureVersionV30 = "v3.0-20250812"
@@ -162,12 +169,15 @@ const (
 )
 
 // DecimateModel lists the `model` values accepted by POST /v3/mesh/decimate.
-// The server defaults to DecimateModelV20. SmartUV requires DecimateModelV30,
-// and DecimateModelV10 accepts neither Bake nor PartNames.
+// The server defaults to DecimateModelV20. SmartUV requires DecimateModelV30
+// or DecimateModelV40, and DecimateModelV10 accepts neither Bake nor
+// PartNames.
 const (
 	DecimateModelV10 = "v1.0"
 	DecimateModelV20 = "v2.0"
 	DecimateModelV30 = "v3.0"
+	// DecimateModelV40 raises the quad FaceLimit ceiling to 25,000.
+	DecimateModelV40 = "v4.0"
 )
 
 // SegmentModel lists the `model` values accepted by POST /v3/mesh/segment.
@@ -185,6 +195,15 @@ const (
 	SegmentationSimple   = "simple"
 	SegmentationBalanced = "balanced"
 	SegmentationDetailed = "detailed"
+)
+
+// SegmentationMode is the `segmentation_mode` of POST /v3/mesh/segment. The
+// server defaults to SegmentationModePart and ignores unknown values.
+const (
+	SegmentationModePart = "part"
+	// SegmentationModeColor splits by color region. It requires Prompt and
+	// cannot be combined with RefImage.
+	SegmentationModeColor = "color"
 )
 
 // SegType is the `seg_type` of POST /v3/mesh/smartsegment.
@@ -221,6 +240,34 @@ const (
 	// FBXPresetBakeScale bakes the scale transform into the geometry instead
 	// of keeping it on the node transform.
 	FBXPresetBakeScale = "bake_scale"
+)
+
+// ScaleMode is the `scale_mode` of POST /v3/models/convert and decides what
+// ScaleValue means. OBJ output only supports ScaleModeFactor.
+const (
+	// ScaleModeFactor multiplies the model size by ScaleValue.
+	ScaleModeFactor = "factor"
+	// ScaleModeHeight makes the model ScaleValue meters tall.
+	ScaleModeHeight = "height"
+	// ScaleModeLongestSide makes the longest side ScaleValue meters long.
+	ScaleModeLongestSide = "longest_side"
+)
+
+// TexturePackaging is the `texture_packaging` of POST /v3/models/convert,
+// accepted for FBX output only.
+const (
+	// TexturePackagingEmbedded stores the textures inside the .fbx (default).
+	TexturePackagingEmbedded = "embedded"
+	// TexturePackagingZip returns a .zip with the .fbx and its texture
+	// folder, which must stay side by side.
+	TexturePackagingZip = "zip"
+)
+
+// DepthKind is the `kind` of POST /v3/generation/image-to-depth.
+const (
+	// DepthKindGray renders a grayscale depth map (default).
+	DepthKindGray  = "gray"
+	DepthKindColor = "color"
 )
 
 // ImageModel lists the `model` values accepted by

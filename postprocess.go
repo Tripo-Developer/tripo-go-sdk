@@ -72,8 +72,8 @@ type TextureModelParams struct {
 	PartNames        []string `json:"part_names,omitempty"`
 
 	// Delight removes baked-in lighting from the texture. The server
-	// defaults to true when TextureVersionV35 is requested explicitly, and
-	// to false otherwise.
+	// defaults to true when TextureVersionV35 or TextureVersionS10 is
+	// requested explicitly, and to false otherwise.
 	Delight *bool `json:"delight,omitempty"`
 
 	// Deprecated: use TexturePrompt.Text. The API ignores a top-level
@@ -88,6 +88,11 @@ type TextureModelParams struct {
 	// Deprecated: use TexturePrompt.StyleImage. TextureModel moves this
 	// value into TexturePrompt. It will be removed in 1.0.
 	StyleImage *FileDescriptor `json:"-"`
+
+	// Metadata and ExternalTaskID label the task with your own data; see
+	// Task.Metadata for the accepted format.
+	Metadata       map[string]string `json:"metadata,omitempty"`
+	ExternalTaskID *string           `json:"external_task_id,omitempty"`
 
 	Extra map[string]interface{} `json:"-"`
 }
@@ -140,7 +145,16 @@ type ConvertModelParams struct {
 	// ExportVertexColors writes vertex colors; only OBJ and GLTF honour it.
 	ExportVertexColors *bool `json:"export_vertex_colors,omitempty"`
 
-	// ScaleFactor uniformly scales the output. The server defaults to 1.
+	// ScaleMode is ScaleModeFactor, ScaleModeHeight or ScaleModeLongestSide
+	// and must be set together with ScaleValue.
+	ScaleMode *string `json:"scale_mode,omitempty"`
+
+	// ScaleValue is a multiplier for ScaleModeFactor, and otherwise the
+	// target size in meters: use 0.1 for 100 mm.
+	ScaleValue *float64 `json:"scale_value,omitempty"`
+
+	// ScaleFactor is the older form of ScaleModeFactor. It cannot be
+	// combined with ScaleMode.
 	ScaleFactor *float64 `json:"scale_factor,omitempty"`
 
 	// AnimateInPlace strips root motion from animated models.
@@ -154,6 +168,15 @@ type ConvertModelParams struct {
 	// constants.
 	FBXPreset *string `json:"fbx_preset,omitempty"`
 
+	// TexturePackaging is TexturePackagingEmbedded (the server default) or
+	// TexturePackagingZip. Only FBX output accepts it.
+	TexturePackaging *string `json:"texture_packaging,omitempty"`
+
+	// Metadata and ExternalTaskID label the task with your own data; see
+	// Task.Metadata for the accepted format.
+	Metadata       map[string]string `json:"metadata,omitempty"`
+	ExternalTaskID *string           `json:"external_task_id,omitempty"`
+
 	Extra map[string]interface{} `json:"-"`
 }
 
@@ -166,6 +189,12 @@ func (c *Client) ConvertModel(ctx context.Context, params ConvertModelParams) (s
 	if strings.TrimSpace(params.Format) == "" {
 		return "", errors.New("tripo3d: ConvertModel: Format is required")
 	}
+	if (params.ScaleMode == nil) != (params.ScaleValue == nil) {
+		return "", errors.New("tripo3d: ConvertModel: ScaleMode and ScaleValue must be set together")
+	}
+	if params.ScaleMode != nil && params.ScaleFactor != nil {
+		return "", errors.New("tripo3d: ConvertModel: ScaleMode and ScaleFactor are mutually exclusive")
+	}
 	body, err := buildPayload(params, params.Extra)
 	if err != nil {
 		return "", err
@@ -175,11 +204,19 @@ func (c *Client) ConvertModel(ctx context.Context, params ConvertModelParams) (s
 
 // SegmentMeshParams are the parameters for POST /v3/mesh/segment.
 //
-// When RefImage is set, SegmentationGranularity and SplitByConnectivity are
-// ignored.
+// When RefImage is set, Prompt, SegmentationGranularity and
+// SplitByConnectivity are ignored.
 type SegmentMeshParams struct {
 	Input string  `json:"input"`
 	Model *string `json:"model,omitempty"`
+
+	// SegmentationMode is SegmentationModePart (the server default) or
+	// SegmentationModeColor.
+	SegmentationMode *string `json:"segmentation_mode,omitempty"`
+
+	// Prompt guides the split, in at most 1024 characters. It is required
+	// for SegmentationModeColor.
+	Prompt *string `json:"prompt,omitempty"`
 
 	// SegmentationGranularity is SegmentationSimple, SegmentationBalanced
 	// or SegmentationDetailed.
@@ -189,9 +226,15 @@ type SegmentMeshParams struct {
 	// defaults to true.
 	SplitByConnectivity *bool `json:"split_by_connectivity,omitempty"`
 
-	// RefImage is a file_token or URL of a reference image, such as a
-	// segmentation mask, that guides the semantic split.
+	// RefImage is a reference image, such as a segmentation mask, that
+	// guides the semantic split: a file_token, a URL, or the ID of a segment
+	// mask session that finished with a chosen mask.
 	RefImage *string `json:"ref_image,omitempty"`
+
+	// Metadata and ExternalTaskID label the task with your own data; see
+	// Task.Metadata for the accepted format.
+	Metadata       map[string]string `json:"metadata,omitempty"`
+	ExternalTaskID *string           `json:"external_task_id,omitempty"`
 
 	Extra map[string]interface{} `json:"-"`
 }
@@ -201,6 +244,14 @@ type SegmentMeshParams struct {
 func (c *Client) SegmentMesh(ctx context.Context, params SegmentMeshParams) (string, error) {
 	if strings.TrimSpace(params.Input) == "" {
 		return "", errors.New("tripo3d: SegmentMesh: Input is required")
+	}
+	if params.SegmentationMode != nil && *params.SegmentationMode == SegmentationModeColor {
+		if params.Prompt == nil || strings.TrimSpace(*params.Prompt) == "" {
+			return "", errors.New("tripo3d: SegmentMesh: Prompt is required for SegmentationModeColor")
+		}
+		if params.RefImage != nil {
+			return "", errors.New("tripo3d: SegmentMesh: RefImage cannot be combined with SegmentationModeColor")
+		}
 	}
 	body, err := buildPayload(params, params.Extra)
 	if err != nil {
@@ -233,6 +284,11 @@ type SmartSegmentParams struct {
 	// Transform is the column-major 4×4 matrix (16 numbers) to apply to the
 	// input model. Required for SegTypeModel; see IdentityTransform.
 	Transform []float64 `json:"transform,omitempty"`
+
+	// Metadata and ExternalTaskID label the task with your own data; see
+	// Task.Metadata for the accepted format.
+	Metadata       map[string]string `json:"metadata,omitempty"`
+	ExternalTaskID *string           `json:"external_task_id,omitempty"`
 
 	Extra map[string]interface{} `json:"-"`
 }
@@ -276,6 +332,11 @@ type ImportModelParams struct {
 	// at most 150 MB. Use Client.UploadLargeFile for files over 60 MB.
 	Input string `json:"input"`
 
+	// Metadata and ExternalTaskID label the task with your own data; see
+	// Task.Metadata for the accepted format.
+	Metadata       map[string]string `json:"metadata,omitempty"`
+	ExternalTaskID *string           `json:"external_task_id,omitempty"`
+
 	Extra map[string]interface{} `json:"-"`
 }
 
@@ -303,6 +364,11 @@ type CompleteMeshParams struct {
 	// CompletionQuickCap.
 	CompletionMode *string `json:"completion_mode,omitempty"`
 
+	// Metadata and ExternalTaskID label the task with your own data; see
+	// Task.Metadata for the accepted format.
+	Metadata       map[string]string `json:"metadata,omitempty"`
+	ExternalTaskID *string           `json:"external_task_id,omitempty"`
+
 	Extra map[string]interface{} `json:"-"`
 }
 
@@ -328,9 +394,15 @@ type DecimateMeshParams struct {
 	Bake      *bool    `json:"bake,omitempty"`
 	PartNames []string `json:"part_names,omitempty"`
 
-	// SmartUV generates a cleaner UV layout. Only DecimateModelV30 accepts
-	// it; other models reject the request with code 1004.
+	// SmartUV generates a cleaner UV layout. Only DecimateModelV30 and
+	// DecimateModelV40 accept it; other models reject the request with code
+	// 1004.
 	SmartUV *bool `json:"smart_uv,omitempty"`
+
+	// Metadata and ExternalTaskID label the task with your own data; see
+	// Task.Metadata for the accepted format.
+	Metadata       map[string]string `json:"metadata,omitempty"`
+	ExternalTaskID *string           `json:"external_task_id,omitempty"`
 
 	Extra map[string]interface{} `json:"-"`
 }
@@ -361,6 +433,11 @@ type MeshUVParams struct {
 	ExportOrientation *string `json:"export_orientation,omitempty"`
 	Compress          *string `json:"compress,omitempty"`
 
+	// Metadata and ExternalTaskID label the task with your own data; see
+	// Task.Metadata for the accepted format.
+	Metadata       map[string]string `json:"metadata,omitempty"`
+	ExternalTaskID *string           `json:"external_task_id,omitempty"`
+
 	Extra map[string]interface{} `json:"-"`
 }
 
@@ -377,4 +454,47 @@ func (c *Client) MeshUV(ctx context.Context, params MeshUVParams) (string, error
 		return "", err
 	}
 	return c.createTask(ctx, "/mesh/uv", body)
+}
+
+// PrintAutofixParams are the parameters for POST /v3/mesh/print-autofix.
+type PrintAutofixParams struct {
+	// Input is a task_id, file_token or URL. Uploaded and linked files need a
+	// lower-case glb, fbx, stl, ply, obj, usd or usdz extension.
+	Input string `json:"input"`
+
+	// MaxSize3DPrinter is the intended length of the longest side in
+	// millimeters. It only decides which walls count as thinner than 1 mm;
+	// the model is not resized.
+	MaxSize3DPrinter float64 `json:"max_size_3d_printer"`
+
+	// Autofix3DPrinter repairs the mesh instead of only checking it. The
+	// check is free; a repair is billed only if it produces a new model.
+	Autofix3DPrinter *bool `json:"autofix_3d_printer,omitempty"`
+
+	Model *string `json:"model,omitempty"`
+
+	// Metadata and ExternalTaskID label the task with your own data; see
+	// Task.Metadata for the accepted format.
+	Metadata       map[string]string `json:"metadata,omitempty"`
+	ExternalTaskID *string           `json:"external_task_id,omitempty"`
+
+	Extra map[string]interface{} `json:"-"`
+}
+
+// PrintAutofix calls POST /v3/mesh/print-autofix (check a model for 3D
+// printing and optionally repair it) and returns the resulting task_id. The
+// finished task reports its findings in TaskOutput.Printable, and a repaired
+// model, if one was needed, in TaskOutput.ModelURL.
+func (c *Client) PrintAutofix(ctx context.Context, params PrintAutofixParams) (string, error) {
+	if strings.TrimSpace(params.Input) == "" {
+		return "", errors.New("tripo3d: PrintAutofix: Input is required")
+	}
+	if !(params.MaxSize3DPrinter > 0) {
+		return "", errors.New("tripo3d: PrintAutofix: MaxSize3DPrinter (millimeters) must be positive")
+	}
+	body, err := buildPayload(params, params.Extra)
+	if err != nil {
+		return "", err
+	}
+	return c.createTask(ctx, "/mesh/print-autofix", body)
 }

@@ -27,9 +27,13 @@ type TextToModelParams struct {
 	AutoSize        *bool   `json:"auto_size,omitempty"`
 
 	// Quad outputs a quad mesh instead of triangles, which forces the
-	// output format to FBX rather than GLB. Within the P series only
-	// ModelVersionP2 accepts it.
+	// output format to FBX rather than GLB. ModelVersionH35 and
+	// ModelVersionP1 reject it.
 	Quad *bool `json:"quad,omitempty"`
+
+	// Upscale enhances a low-resolution input before generation at no extra
+	// cost. Only ModelVersionH35 accepts true.
+	Upscale *bool `json:"upscale,omitempty"`
 
 	SmartLowPoly  *bool   `json:"smart_low_poly,omitempty"`
 	GenerateParts *bool   `json:"generate_parts,omitempty"`
@@ -45,11 +49,16 @@ type TextToModelParams struct {
 	TextureVersion *string `json:"texture_version,omitempty"`
 
 	// Delight removes baked-in lighting from the texture. The server
-	// defaults to true when TextureVersionV35 is requested explicitly, and
-	// to false otherwise.
+	// defaults to true when TextureVersionV35 or TextureVersionS10 is
+	// requested explicitly, and to false otherwise.
 	Delight *bool `json:"delight,omitempty"`
 
 	Style *string `json:"style,omitempty"`
+
+	// Metadata and ExternalTaskID label the task with your own data; see
+	// Task.Metadata for the accepted format.
+	Metadata       map[string]string `json:"metadata,omitempty"`
+	ExternalTaskID *string           `json:"external_task_id,omitempty"`
 
 	// Extra carries forward-compatible fields not yet modeled above; they
 	// are merged into the JSON payload alongside the typed fields.
@@ -97,9 +106,13 @@ type ImageToModelParams struct {
 	Orientation        *string `json:"orientation,omitempty"`
 
 	// Quad outputs a quad mesh instead of triangles, which forces the
-	// output format to FBX rather than GLB. Within the P series only
-	// ModelVersionP2 accepts it.
+	// output format to FBX rather than GLB. ModelVersionH35 and
+	// ModelVersionP1 reject it.
 	Quad *bool `json:"quad,omitempty"`
+
+	// Upscale enhances a low-resolution input before generation at no extra
+	// cost. Only ModelVersionH35 accepts true.
+	Upscale *bool `json:"upscale,omitempty"`
 
 	SmartLowPoly  *bool   `json:"smart_low_poly,omitempty"`
 	GenerateParts *bool   `json:"generate_parts,omitempty"`
@@ -115,11 +128,16 @@ type ImageToModelParams struct {
 	TextureVersion *string `json:"texture_version,omitempty"`
 
 	// Delight removes baked-in lighting from the texture. The server
-	// defaults to true when TextureVersionV35 is requested explicitly, and
-	// to false otherwise.
+	// defaults to true when TextureVersionV35 or TextureVersionS10 is
+	// requested explicitly, and to false otherwise.
 	Delight *bool `json:"delight,omitempty"`
 
 	Style *string `json:"style,omitempty"`
+
+	// Metadata and ExternalTaskID label the task with your own data; see
+	// Task.Metadata for the accepted format.
+	Metadata       map[string]string `json:"metadata,omitempty"`
+	ExternalTaskID *string           `json:"external_task_id,omitempty"`
 
 	Extra map[string]interface{} `json:"-"`
 }
@@ -175,9 +193,13 @@ type MultiviewToModelParams struct {
 	Orientation      *string `json:"orientation,omitempty"`
 
 	// Quad outputs a quad mesh instead of triangles, which forces the
-	// output format to FBX rather than GLB. Within the P series only
-	// ModelVersionP2 accepts it.
+	// output format to FBX rather than GLB. ModelVersionH35 and
+	// ModelVersionP1 reject it.
 	Quad *bool `json:"quad,omitempty"`
+
+	// Upscale enhances a low-resolution input before generation at no extra
+	// cost. Only ModelVersionH35 accepts true.
+	Upscale *bool `json:"upscale,omitempty"`
 
 	SmartLowPoly      *bool   `json:"smart_low_poly,omitempty"`
 	GenerateParts     *bool   `json:"generate_parts,omitempty"`
@@ -190,9 +212,14 @@ type MultiviewToModelParams struct {
 	TextureVersion *string `json:"texture_version,omitempty"`
 
 	// Delight removes baked-in lighting from the texture. The server
-	// defaults to true when TextureVersionV35 is requested explicitly, and
-	// to false otherwise.
+	// defaults to true when TextureVersionV35 or TextureVersionS10 is
+	// requested explicitly, and to false otherwise.
 	Delight *bool `json:"delight,omitempty"`
+
+	// Metadata and ExternalTaskID label the task with your own data; see
+	// Task.Metadata for the accepted format.
+	Metadata       map[string]string `json:"metadata,omitempty"`
+	ExternalTaskID *string           `json:"external_task_id,omitempty"`
 
 	Extra map[string]interface{} `json:"-"`
 }
@@ -260,6 +287,11 @@ type ImageToSplatParams struct {
 	// ModelSeed makes the output reproducible for the same input.
 	ModelSeed *int64 `json:"model_seed,omitempty"`
 
+	// Metadata and ExternalTaskID label the task with your own data; see
+	// Task.Metadata for the accepted format.
+	Metadata       map[string]string `json:"metadata,omitempty"`
+	ExternalTaskID *string           `json:"external_task_id,omitempty"`
+
 	Extra map[string]interface{} `json:"-"`
 }
 
@@ -276,6 +308,42 @@ func (c *Client) ImageToSplat(ctx context.Context, params ImageToSplatParams) (s
 		return "", err
 	}
 	return c.createTask(ctx, "/generation/image-to-splat", body)
+}
+
+// ImageToDepthParams are the parameters for
+// POST /v3/generation/image-to-depth.
+type ImageToDepthParams struct {
+	// Input is a file_token or URL of an image, or the task_id of an earlier
+	// image generation task.
+	Input string `json:"input"`
+
+	// Kind is DepthKindGray (the server default) or DepthKindColor.
+	Kind *string `json:"kind,omitempty"`
+
+	// ProcessRes is the processing resolution, from 126 to 2016. The server
+	// defaults to 504.
+	ProcessRes *int64 `json:"process_res,omitempty"`
+
+	// Metadata and ExternalTaskID label the task with your own data; see
+	// Task.Metadata for the accepted format.
+	Metadata       map[string]string `json:"metadata,omitempty"`
+	ExternalTaskID *string           `json:"external_task_id,omitempty"`
+
+	Extra map[string]interface{} `json:"-"`
+}
+
+// ImageToDepth calls POST /v3/generation/image-to-depth and returns the
+// resulting task_id. The finished task reports the depth map in
+// TaskOutput.DepthImageURL.
+func (c *Client) ImageToDepth(ctx context.Context, params ImageToDepthParams) (string, error) {
+	if strings.TrimSpace(params.Input) == "" {
+		return "", errors.New("tripo3d: ImageToDepth: Input is required (url, file_token, or task_id)")
+	}
+	body, err := buildPayload(params, params.Extra)
+	if err != nil {
+		return "", err
+	}
+	return c.createTask(ctx, "/generation/image-to-depth", body)
 }
 
 // TextToImageParams are the parameters for POST /v3/generation/text-to-image.
@@ -309,6 +377,11 @@ type TextToImageParams struct {
 	// Template applies a generation preset and makes Prompt optional; see
 	// the ImageTemplate constants.
 	Template *string `json:"template,omitempty"`
+
+	// Metadata and ExternalTaskID label the task with your own data; see
+	// Task.Metadata for the accepted format.
+	Metadata       map[string]string `json:"metadata,omitempty"`
+	ExternalTaskID *string           `json:"external_task_id,omitempty"`
 
 	Extra map[string]interface{} `json:"-"`
 }
@@ -364,6 +437,11 @@ type ImageToImageParams struct {
 	// ImageTemplate constants.
 	Template *string `json:"template,omitempty"`
 
+	// Metadata and ExternalTaskID label the task with your own data; see
+	// Task.Metadata for the accepted format.
+	Metadata       map[string]string `json:"metadata,omitempty"`
+	ExternalTaskID *string           `json:"external_task_id,omitempty"`
+
 	Extra map[string]interface{} `json:"-"`
 }
 
@@ -393,6 +471,11 @@ type ImageToMultiviewParams struct {
 	// task_id of an earlier image generation task.
 	Input FileDescriptor `json:"input"`
 
+	// Metadata and ExternalTaskID label the task with your own data; see
+	// Task.Metadata for the accepted format.
+	Metadata       map[string]string `json:"metadata,omitempty"`
+	ExternalTaskID *string           `json:"external_task_id,omitempty"`
+
 	Extra map[string]interface{} `json:"-"`
 }
 
@@ -418,6 +501,11 @@ type EditMultiviewParams struct {
 
 	// Prompts holds 1 to 4 per-view edit instructions.
 	Prompts []MultiviewPrompt `json:"prompts"`
+
+	// Metadata and ExternalTaskID label the task with your own data; see
+	// Task.Metadata for the accepted format.
+	Metadata       map[string]string `json:"metadata,omitempty"`
+	ExternalTaskID *string           `json:"external_task_id,omitempty"`
 
 	Extra map[string]interface{} `json:"-"`
 }

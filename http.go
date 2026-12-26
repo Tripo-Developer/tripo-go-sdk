@@ -54,9 +54,21 @@ func (c *Client) buildURL(path string) string {
 	return strings.TrimRight(c.baseURL, "/") + "/" + strings.TrimLeft(path, "/")
 }
 
+// requestOptions overrides the client defaults for a single request.
+type requestOptions struct {
+	// timeout replaces Client.timeout when positive.
+	timeout time.Duration
+	// idempotent marks a non-GET request that is safe to replay.
+	idempotent bool
+	// onStream consumes a text/event-stream response. The request has been
+	// processed by then, so its error is returned without a retry.
+	onStream func(io.Reader) error
+}
+
 // execute performs a JSON request with retry-on-transient-failure semantics
-// and returns the raw response body plus the final HTTP status code.
-func (c *Client) execute(ctx context.Context, method, path string, body interface{}) ([]byte, int, error) {
+// and returns the raw response body plus the final HTTP status code. The body
+// is nil when opts.onStream consumed it.
+func (c *Client) execute(ctx context.Context, method, path string, body interface{}, opts requestOptions) ([]byte, int, error) {
 	var payload []byte
 	var err error
 	if body != nil {
@@ -68,10 +80,14 @@ func (c *Client) execute(ctx context.Context, method, path string, body interfac
 
 	totalAttempts := c.retries + 1
 	targetURL := c.buildURL(path)
-	idempotent := isIdempotentMethod(method)
+	idempotent := opts.idempotent || isIdempotentMethod(method)
+	timeout := c.timeout
+	if opts.timeout > 0 {
+		timeout = opts.timeout
+	}
 
 	for attempt := 1; attempt <= totalAttempts; attempt++ {
-		reqCtx, cancel := context.WithTimeout(ctx, c.timeout)
+		reqCtx, cancel := context.WithTimeout(ctx, timeout)
 
 		var reader io.Reader
 		if payload != nil {
@@ -101,6 +117,13 @@ func (c *Client) execute(ctx context.Context, method, path string, body interfac
 				0, "", err,
 				safety == safetyUnknown && !idempotent,
 			)
+		}
+
+		if opts.onStream != nil && strings.HasPrefix(resp.Header.Get("Content-Type"), "text/event-stream") {
+			err := opts.onStream(resp.Body)
+			resp.Body.Close()
+			cancel()
+			return nil, resp.StatusCode, err
 		}
 
 		data, readErr := io.ReadAll(resp.Body)
@@ -142,8 +165,12 @@ func (c *Client) execute(ctx context.Context, method, path string, body interfac
 // doJSON performs a request and decodes the `data` field of the standard
 // envelope into out (which may be nil to discard the payload).
 func (c *Client) doJSON(ctx context.Context, method, path string, body, out interface{}) error {
-	data, status, err := c.execute(ctx, method, path, body)
-	if err != nil {
+	return c.doJSONWith(ctx, method, path, body, out, requestOptions{})
+}
+
+func (c *Client) doJSONWith(ctx context.Context, method, path string, body, out interface{}, opts requestOptions) error {
+	data, status, err := c.execute(ctx, method, path, body, opts)
+	if err != nil || data == nil {
 		return err
 	}
 	return parseEnvelope(data, status, out)
